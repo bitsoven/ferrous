@@ -345,3 +345,81 @@ fn guardian_defaults_and_webhook_validation() {
         .expect_err("bad category");
     assert!(matches!(err, Error::Config(m) if m.contains("alert_categories")));
 }
+
+#[test]
+fn wireguard_config_parses_and_validates() {
+    let key = "0".repeat(64);
+    let text = format!(
+        r#"{BASICS}
+
+[wireguard]
+listen = "127.0.0.1:51820"
+private_key = "{key}"
+dns_ip = "10.64.0.1"
+
+[[wireguard.peers]]
+public_key = "{peer}"
+tunnel_ip = "10.64.0.2"
+name = "Kid's phone"
+keepalive_secs = 25
+"#,
+        peer = "1".repeat(64)
+    );
+    let config = parse(&text).expect("valid wireguard config");
+    let wg = config.wireguard.expect("wireguard");
+    assert_eq!(wg.listen, "127.0.0.1:51820".parse().expect("addr"));
+    assert_eq!(
+        wg.dns_ip,
+        "10.64.0.1".parse::<std::net::Ipv4Addr>().expect("ip")
+    );
+    assert_eq!(wg.peers.len(), 1);
+    assert_eq!(
+        wg.peers[0].tunnel_ip,
+        "10.64.0.2".parse::<std::net::Ipv4Addr>().expect("ip")
+    );
+
+    let bad_key = format!(
+        "{BASICS}\n[wireguard]\nlisten = \"127.0.0.1:51820\"\nprivate_key = \"nope\"\ndns_ip = \"10.64.0.1\"\n"
+    );
+    let err = parse(&bad_key).expect_err("bad key");
+    assert!(matches!(err, Error::Config(m) if m.contains("private_key")));
+
+    let duplicate = format!(
+        r#"{BASICS}
+
+[wireguard]
+listen = "127.0.0.1:51820"
+private_key = "{key}"
+dns_ip = "10.64.0.1"
+
+[[wireguard.peers]]
+public_key = "{peer}"
+tunnel_ip = "10.64.0.2"
+
+[[wireguard.peers]]
+public_key = "{peer2}"
+tunnel_ip = "10.64.0.2"
+"#,
+        peer = "1".repeat(64),
+        peer2 = "2".repeat(64)
+    );
+    let err = parse(&duplicate).expect_err("duplicate tunnel ip");
+    assert!(matches!(err, Error::Config(m) if m.contains("duplicated")));
+
+    let collision = format!(
+        r#"{BASICS}
+
+[wireguard]
+listen = "127.0.0.1:51820"
+private_key = "{key}"
+dns_ip = "10.64.0.1"
+
+[[wireguard.peers]]
+public_key = "{peer}"
+tunnel_ip = "10.64.0.1"
+"#,
+        peer = "1".repeat(64)
+    );
+    let err = parse(&collision).expect_err("dns collision");
+    assert!(matches!(err, Error::Config(m) if m.contains("collides")));
+}

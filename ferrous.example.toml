@@ -70,3 +70,17 @@ cache_capacity = 10000
 # notifications (parents' push endpoint).
 # alert_webhook = "https://hooks.example/ferrous"
 # alert_categories = ["adult", "proxy"]
+
+# Embedded WireGuard (Phase 5): a DNS-only tunnel for devices that leave the
+# network. Clients set AllowedIPs = 10.64.0.1/32 so only DNS goes through it;
+# their tunnel_ip is their client identity (add a client row with that IP for
+# per-client lists/quotas). Generate keys with `wg genkey` / `wg pubkey`.
+# [wireguard]
+# listen = "0.0.0.0:51820"
+# private_key = "<server private key>"
+# dns_ip = "10.64.0.1"
+# [[wireguard.peers]]
+# public_key = "<phone public key>"
+# tunnel_ip = "10.64.0.2"
+# name = "Phone"
+# keepalive_secs = 25

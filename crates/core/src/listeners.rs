@@ -17,6 +17,8 @@ use crate::guardian::Guardian;
 use crate::querylog::QueryLog;
 use crate::server::Forwarder;
 use crate::state::Store;
+use crate::wg::{self, DnsResolver, WgConfig, WgPeer};
+use crate::wg_bridge::SharedForwarder;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
 /// contract. Without it a half-open client holds a task forever.
@@ -26,7 +28,7 @@ const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const RESPONSE_BUFFER_SIZE: usize = 4096;
 
 pub(crate) async fn register_listeners(
-    server: &mut Server<Forwarder>,
+    server: &mut Server<SharedForwarder>,
     config: &Config,
 ) -> Result<()> {
     for addr in &config.listen {
@@ -66,7 +68,10 @@ pub(crate) async fn register_listeners(
     Ok(())
 }
 
-pub(crate) async fn run_until_shutdown<F>(server: &mut Server<Forwarder>, shutdown: F) -> Result<()>
+pub(crate) async fn run_until_shutdown<F>(
+    server: &mut Server<SharedForwarder>,
+    shutdown: F,
+) -> Result<()>
 where
     F: Future<Output = ()> + Send,
 {
@@ -219,5 +224,74 @@ pub(crate) async fn stop_api(api: Option<AdminApi>) {
     let _ = api.shutdown.send(());
     if let Err(err) = api.task.await {
         tracing::error!(error = %err, "admin API task failed");
+    }
+}
+
+/// A running WireGuard endpoint, stopped through its oneshot.
+pub(crate) struct WireguardTask {
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Starts the embedded WireGuard DNS endpoint when configured (Phase 5).
+pub(crate) fn start_wireguard(
+    config: &Config,
+    forwarder: Arc<Forwarder>,
+) -> Result<Option<WireguardTask>> {
+    let Some(wg) = &config.wireguard else {
+        return Ok(None);
+    };
+
+    // shortcut: probe the UDP port, then let the task rebind it. Catches an
+    // occupied port at startup; the tiny race is logged by the task.
+    std::net::UdpSocket::bind(wg.listen).map_err(|source| Error::Bind {
+        addr: wg.listen,
+        source,
+    })?;
+
+    let private_key = wg::parse_key(&wg.private_key).map_err(Error::Config)?;
+    let mut peers = Vec::with_capacity(wg.peers.len());
+    for peer in &wg.peers {
+        peers.push(WgPeer {
+            public_key: wg::parse_key(&peer.public_key).map_err(Error::Config)?,
+            tunnel_ip: peer.tunnel_ip,
+            keepalive_secs: peer.keepalive_secs,
+        });
+    }
+
+    let wg_config = WgConfig {
+        listen: wg.listen,
+        dns_ip: wg.dns_ip,
+        private_key,
+        peers,
+    };
+    let handler: Arc<dyn DnsResolver> = forwarder;
+    let (shutdown, wait) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let result = wg::serve(handler, wg_config, async {
+            let _ = wait.await;
+        })
+        .await;
+        if let Err(err) = result {
+            tracing::error!(error = %err, "wireguard endpoint stopped");
+        }
+    });
+
+    info!(
+        listen = %wg.listen,
+        dns_ip = %wg.dns_ip,
+        peers = wg.peers.len(),
+        "wireguard DNS endpoint listening"
+    );
+    Ok(Some(WireguardTask { shutdown, task }))
+}
+
+pub(crate) async fn stop_wireguard(task: Option<WireguardTask>) {
+    let Some(task) = task else {
+        return;
+    };
+    let _ = task.shutdown.send(());
+    if let Err(err) = task.task.await {
+        tracing::error!(error = %err, "wireguard task failed");
     }
 }

@@ -118,6 +118,41 @@ pub struct Config {
     /// Blocked-list categories whose repeated attempts raise an alert.
     #[serde(default = "default_alert_categories")]
     pub alert_categories: Vec<String>,
+
+    /// Embedded WireGuard DNS endpoint (Phase 5). Off unless configured.
+    #[serde(default)]
+    pub wireguard: Option<WireguardConfig>,
+}
+
+/// Embedded WireGuard endpoint that carries DNS-over-tunnel for off-network
+/// devices. Keys are WireGuard base64 or hex.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireguardConfig {
+    /// UDP address to listen on, e.g. `0.0.0.0:51820`.
+    pub listen: SocketAddr,
+    /// Server private key (base64 or hex).
+    pub private_key: String,
+    /// Virtual DNS address peers query, e.g. `10.64.0.1`.
+    pub dns_ip: std::net::Ipv4Addr,
+    #[serde(default)]
+    pub peers: Vec<WireguardPeer>,
+}
+
+/// One phone/laptop allowed onto the tunnel. Its `tunnel_ip` is the identity
+/// used for blocklists and Guardian quotas (add a client row with that IP).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireguardPeer {
+    /// Peer public key (base64 or hex).
+    pub public_key: String,
+    /// The peer's address inside the tunnel, e.g. `10.64.0.2`.
+    pub tunnel_ip: std::net::Ipv4Addr,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// WireGuard keepalive interval, useful behind NAT.
+    #[serde(default)]
+    pub keepalive_secs: Option<u16>,
 }
 
 fn default_alert_categories() -> Vec<String> {
@@ -162,6 +197,7 @@ impl Default for Config {
             ui_dir: None,
             alert_webhook: None,
             alert_categories: default_alert_categories(),
+            wireguard: None,
         }
     }
 }
@@ -242,6 +278,34 @@ impl Config {
         }
         self.validate_tls()?;
         self.validate_api()?;
+        self.validate_wireguard()?;
+        Ok(())
+    }
+
+    fn validate_wireguard(&self) -> Result<()> {
+        let Some(wg) = &self.wireguard else {
+            return Ok(());
+        };
+        crate::wg::parse_key(&wg.private_key)
+            .map_err(|err| Error::Config(format!("wireguard private_key: {err}")))?;
+
+        let mut seen = std::collections::HashSet::new();
+        for peer in &wg.peers {
+            crate::wg::parse_key(&peer.public_key)
+                .map_err(|err| Error::Config(format!("wireguard peer public_key: {err}")))?;
+            if peer.tunnel_ip == wg.dns_ip {
+                return Err(Error::Config(format!(
+                    "wireguard peer tunnel_ip {} collides with dns_ip",
+                    peer.tunnel_ip
+                )));
+            }
+            if !seen.insert(peer.tunnel_ip) {
+                return Err(Error::Config(format!(
+                    "wireguard peer tunnel_ip {} is duplicated",
+                    peer.tunnel_ip
+                )));
+            }
+        }
         Ok(())
     }
 

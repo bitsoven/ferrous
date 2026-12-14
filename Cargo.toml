@@ -11,7 +11,10 @@ ferrous-core = { path = "crates/core" }
 ferrous-blocklist = { path = "crates/blocklist" }
 
 async-trait = "0.1"
+base64 = "0.23"
+boringtun = "0.7"
 chrono = "0.4"
+etherparse = "0.21"
 lru = "0.19"
 rcgen = "0.14"
 regex = "1.13"

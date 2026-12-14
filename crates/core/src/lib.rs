@@ -24,6 +24,8 @@ mod tls;
 mod upstream;
 mod upstream_https;
 mod upstream_tls;
+mod wg;
+mod wg_bridge;
 
 pub use config::Config;
 pub use endpoint::Upstream;

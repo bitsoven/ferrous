@@ -30,6 +30,7 @@ use crate::state::Store;
 use crate::upstream;
 use crate::upstream_https;
 use crate::upstream_tls::DotClient;
+use crate::wg_bridge::SharedForwarder;
 
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
 /// signal handling so the same entry point serves both the binary and tests.
@@ -62,7 +63,7 @@ where
         Some(path) => crate::tls::load_trust_roots(path)?,
         None => Vec::new(),
     };
-    let forwarder = Forwarder {
+    let forwarder = Arc::new(Forwarder {
         upstreams: config.upstream.clone(),
         dot: DotClient::with_extra_roots(extra_roots),
         http: upstream_http_client(config.upstream_ca_cert.as_deref())?,
@@ -70,8 +71,9 @@ where
         guardian,
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
-    };
-    let mut server = Server::new(forwarder);
+    });
+    let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
+    let wireguard = listeners::start_wireguard(&config, Arc::clone(&forwarder))?;
 
     listeners::register_listeners(&mut server, &config).await?;
     listeners::log_cache_ready(&cache);
@@ -80,6 +82,7 @@ where
     // Dropping the server releases the handler's Arcs, so the cache and the log
     // writer can be flushed rather than abandoned.
     drop(server);
+    listeners::stop_wireguard(wireguard).await;
     listeners::stop_api(admin).await;
     listeners::finish(&cache, query_log);
     Ok(())
