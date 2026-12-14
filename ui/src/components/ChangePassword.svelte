@@ -70,8 +70,13 @@
     }}
   >
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="password-title">
-      <form onsubmit={submit} class="stack" style="gap: 0.85rem" novalidate>
-        <h2 id="password-title">Change password</h2>
+      <form onsubmit={submit} class="stack" style="gap: 0.9rem" novalidate>
+        <div>
+          <h2 id="password-title">Change password</h2>
+          <p class="small muted" style="margin-top: 0.25rem">
+            Use at least 8 characters that only you know.
+          </p>
+        </div>
 
         {#if error}
           <div class="alert alert-error" role="alert">{error}</div>
@@ -120,7 +125,7 @@
           />
         </label>
 
-        <div class="btn-row" style="justify-content: flex-end">
+        <div class="dialog-foot">
           <button type="button" class="btn" onclick={() => onclose?.()} disabled={busy}>Close</button>
           <button type="submit" class="btn btn-primary" disabled={busy}>
             {busy ? 'Saving…' : 'Change password'}

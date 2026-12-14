@@ -2,6 +2,11 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
+
+  const meta = sectionById('clients');
 
   const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const ALL_DAYS = [true, true, true, true, true, true, true];
@@ -319,21 +324,26 @@
 </script>
 
 <div class="stack">
-  <div class="row spread">
-    <h2>Clients</h2>
-    <button class="btn" onclick={load} disabled={loading}>
-      {loading ? 'Refreshing…' : 'Reload'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={load} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Refreshing…' : 'Reload'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   <p class="alert alert-info">
-    Clients not listed here are not restricted: their queries are filtered using all enabled lists.
-    A listed client only gets the lists assigned to it.
+    <Icon name="info" size={16} />
+    <span>
+      Clients not listed here are not restricted: their queries are filtered using all enabled
+      lists. A listed client only gets the lists assigned to it.
+    </span>
   </p>
 
   <div class="card">
     <div class="card-head">
-      <h3>{editingId === null ? 'Add client' : `Edit client: ${name || ip}`}</h3>
+      <h2>{editingId === null ? 'Add client' : `Edit client: ${name || ip}`}</h2>
       {#if editingId !== null}
         <button type="button" class="btn btn-sm" onclick={resetForm}>Cancel edit</button>
       {/if}
@@ -400,6 +410,10 @@
   {/if}
 
   <div class="card">
+    <div class="card-head">
+      <h2>Configured clients</h2>
+      <span class="small muted">{clients.length} {clients.length === 1 ? 'client' : 'clients'}</span>
+    </div>
     {#if loading && clients.length === 0}
       <p class="loading" aria-live="polite">Loading clients…</p>
     {:else if clients.length === 0}
@@ -420,7 +434,7 @@
           <tbody>
             {#each clients as c (c.id)}
               <tr>
-                <td class="break" style="font-weight: 600">
+                <td class="break" style="font-weight: 600; min-width: 8.5rem">
                   {c.name || '—'}
                   {#if rowErrors[c.id]}
                     <div class="alert alert-error small" role="alert" style="margin-top: 0.4rem; font-weight: 400">
@@ -443,7 +457,7 @@
                 </td>
                 <td>
                   <div class="row" style="gap: 0.4rem; flex-wrap: nowrap">
-                    <span class="badge {c.paused ? 'badge-blocked' : 'badge-muted'}">
+                    <span class="badge {c.paused ? 'badge-blocked' : 'badge-muted'}" style="white-space: nowrap">
                       {c.paused ? 'Paused' : 'Not paused'}
                     </span>
                     <button
@@ -471,14 +485,14 @@
                     </div>
                   {/if}
                 </td>
-                <td>
-                  <div class="btn-row">
+                <td class="nowrap">
+                  <div class="btn-row" style="flex-wrap: nowrap">
                     <button
                       class="btn btn-sm"
                       aria-label={`Edit client ${c.name || c.ip}`}
                       onclick={() => startEdit(c)}
                     >
-                      Edit
+                      <Icon name="edit" size={13} />Edit
                     </button>
                     <button
                       class="btn btn-sm btn-danger"
@@ -486,7 +500,7 @@
                       aria-label={`Delete client ${c.name || c.ip}`}
                       onclick={() => remove(c)}
                     >
-                      Delete
+                      <Icon name="trash" size={13} />Delete
                     </button>
                   </div>
                 </td>
@@ -500,9 +514,9 @@
 
   <div class="card">
     <div class="card-head">
-      <h3>Screen-time quotas</h3>
+      <h2>Screen-time quotas</h2>
     </div>
-    <p class="small muted" style="margin-bottom: 0.75rem">
+    <p class="small muted" style="margin-bottom: 0.9rem">
       A quota applies on the checked weekdays and resets at midnight; outside checked days the
       category is unlimited.
     </p>
@@ -576,9 +590,9 @@
                           <span class="small">{fmtDaysMask(q.daysMask)}</span>
                         {/if}
                       </td>
-                      <td>
+                      <td class="nowrap">
                         {#if editing}
-                          <div class="btn-row">
+                          <div class="btn-row" style="flex-wrap: nowrap">
                             <button
                               class="btn btn-sm btn-primary"
                               disabled={Boolean(quotaBusy[q.id])}
@@ -591,14 +605,14 @@
                             </button>
                           </div>
                         {:else}
-                          <div class="btn-row">
+                          <div class="btn-row" style="flex-wrap: nowrap">
                             <button
                               class="btn btn-sm"
                               disabled={Boolean(quotaBusy[q.id])}
                               aria-label={`Edit quota ${q.category}`}
                               onclick={() => startEditQuota(q)}
                             >
-                              Edit
+                              <Icon name="edit" size={13} />Edit
                             </button>
                             <button
                               class="btn btn-sm btn-danger"

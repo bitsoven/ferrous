@@ -1,5 +1,7 @@
 <script>
   import { api } from '../lib/api.js';
+  import Logo from '../lib/Logo.svelte';
+  import Icon from '../lib/Icon.svelte';
 
   let { expired = false, onlogin } = $props();
 
@@ -38,13 +40,17 @@
 
 <main class="auth-shell">
   <section class="card auth-card" aria-labelledby="login-title">
-    <div class="auth-brand">
-      <strong>Ferrous</strong>
-      <span class="small muted">DNS filter</span>
+    <div class="auth-branding">
+      <Logo size={54} />
+      <div>
+        <strong class="auth-wordmark">Ferrous</strong>
+        <span class="auth-tagline">Calm, private DNS filtering for your home.</span>
+      </div>
     </div>
-    <div>
+
+    <div class="auth-head">
       <h1 id="login-title" class="auth-title">Sign in</h1>
-      <p class="small muted" style="margin-top: 0.25rem">
+      <p class="small muted">
         {#if expired}
           Your session expired. Sign in again to continue.
         {:else}
@@ -83,9 +89,11 @@
           required
         />
       </label>
-      <button type="submit" class="btn btn-primary" disabled={busy}>
+      <button type="submit" class="btn btn-primary btn-lg btn-block" disabled={busy}>
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
     </form>
+
+    <p class="auth-foot"><Icon name="lock" size={12} />Self-hosted · your data stays on your network</p>
   </section>
 </main>

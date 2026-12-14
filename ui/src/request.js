@@ -5,6 +5,7 @@ const form = document.getElementById('request-form');
 const categoryInput = document.getElementById('category');
 const minutesInput = document.getElementById('minutes');
 const submitBtn = document.getElementById('submit-btn');
+const submitLabel = document.getElementById('submit-label');
 const statusEl = document.getElementById('request-status');
 const presetBtns = Array.from(document.querySelectorAll('.seg button[data-minutes]'));
 
@@ -47,7 +48,7 @@ form.addEventListener('submit', async (event) => {
   }
 
   submitBtn.disabled = true;
-  submitBtn.textContent = 'Sending…';
+  submitLabel.textContent = 'Sending…';
   statusEl.hidden = true;
   try {
     const res = await fetch('/api/time-requests', {
@@ -80,6 +81,6 @@ form.addEventListener('submit', async (event) => {
     show('error', 'Could not reach the Ferrous server. Check the connection and try again.');
   } finally {
     submitBtn.disabled = false;
-    submitBtn.textContent = 'Send request';
+    submitLabel.textContent = 'Send request';
   }
 });

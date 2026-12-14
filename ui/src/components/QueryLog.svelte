@@ -2,7 +2,11 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt, fmtLatencyMs, fmtRcode, fmtTime } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
 
+  const meta = sectionById('querylog');
   const LIMIT = 100;
 
   let entries = $state([]);
@@ -68,12 +72,14 @@
 </script>
 
 <div class="stack">
-  <div class="row spread">
-    <h2>Query log</h2>
-    <button class="btn" onclick={() => load(offset)} disabled={loading}>
-      {loading ? 'Loading…' : 'Refresh'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={() => load(offset)} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Loading…' : 'Refresh'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   <div class="card">
     <form class="form-grid" onsubmit={applyFilters}>
@@ -88,7 +94,7 @@
           bind:value={clientInput}
         />
       </label>
-      <label class="check" style="align-self: flex-end; min-height: 2.3rem">
+      <label class="check" style="align-self: flex-end; min-height: 2.35rem">
         <input type="checkbox" bind:checked={blockedOnly} />
         <span>Blocked only</span>
       </label>
@@ -103,7 +109,7 @@
 
   <div class="card">
     <div class="card-head">
-      <h3>Queries</h3>
+      <h2>Queries</h2>
       <span class="small muted" aria-live="polite">
         {#if total > 0}
           Showing {fmtInt(first)}–{fmtInt(last)} of {fmtInt(total)}
@@ -174,14 +180,14 @@
       </div>
     {/if}
 
-    <div class="row spread" style="margin-top: 0.75rem">
+    <div class="row spread" style="margin-top: 0.85rem">
       <span class="small muted">100 entries per page</span>
       <div class="btn-row">
         <button class="btn btn-sm" disabled={!hasPrev} onclick={() => goto(offset - LIMIT)}>
-          Previous
+          <Icon name="chevron-left" size={14} />Previous
         </button>
         <button class="btn btn-sm" disabled={!hasNext} onclick={() => goto(offset + LIMIT)}>
-          Next
+          Next<Icon name="chevron-right" size={14} />
         </button>
       </div>
     </div>

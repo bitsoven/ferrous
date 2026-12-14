@@ -2,6 +2,11 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt, fmtTime } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
+
+  const meta = sectionById('lists');
 
   let lists = $state([]);
   let loading = $state(true);
@@ -156,16 +161,18 @@
 </script>
 
 <div class="stack">
-  <div class="row spread">
-    <h2>Blocklists</h2>
-    <button class="btn" onclick={load} disabled={loading}>
-      {loading ? 'Refreshing…' : 'Reload'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={load} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Refreshing…' : 'Reload'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   <div class="card">
     <div class="card-head">
-      <h3>Add subscription</h3>
+      <h2>Add subscription</h2>
     </div>
     <form class="form-grid" onsubmit={onAdd}>
       <label class="field grow">
@@ -214,13 +221,17 @@
   {/if}
 
   <div class="card">
+    <div class="card-head">
+      <h2>Subscriptions</h2>
+      <span class="small muted">{lists.length} {lists.length === 1 ? 'list' : 'lists'}</span>
+    </div>
     {#if loading && lists.length === 0}
       <p class="loading" aria-live="polite">Loading lists…</p>
     {:else if lists.length === 0}
       <p class="empty">No blocklists yet. Add a subscription above to start blocking.</p>
     {:else}
       <div class="table-wrap">
-        <table class="wide" style="min-width: 1040px">
+        <table class="wide table-compact" style="min-width: 1040px">
           <thead>
             <tr>
               <th>URL</th>
@@ -239,8 +250,8 @@
             {#each lists as l (l.id)}
               {@const editing = editId === l.id}
               <tr>
-                <td class="break" style="min-width: 14rem">
-                  {l.url}
+                <td>
+                  <div class="url-cell" title={l.url}>{l.url}</div>
                   {#if rowErrors[l.id]}
                     <div class="alert alert-error small" role="alert" style="margin-top: 0.4rem">
                       {rowErrors[l.id]}
@@ -251,7 +262,6 @@
                   {#if editing}
                     <input
                       type="text"
-                      style="width: 7.5rem"
                       aria-label={`Category for ${l.url}`}
                       bind:value={editCategory}
                     />
@@ -298,48 +308,63 @@
                     <span class="muted">—</span>
                   {/if}
                 </td>
-                <td class="nowrap small">
+                <td class="small cell-when">
                   {l.updatedUnix ? fmtTime(l.updatedUnix) : 'Never'}
                 </td>
-                <td>
+                <td class="nowrap">
                   {#if editing}
-                    <div class="btn-row">
+                    <div class="btn-row" style="flex-wrap: nowrap">
                       <button
-                        class="btn btn-sm btn-primary"
+                        class="btn btn-sm btn-icon btn-primary"
                         disabled={Boolean(busy[l.id])}
+                        title="Save"
+                        aria-label={`Save category and action for ${l.url}`}
                         onclick={() => saveEdit(l)}
                       >
-                        {busy[l.id] === 'save' ? 'Saving…' : 'Save'}
+                        <Icon
+                          name={busy[l.id] === 'save' ? 'refresh' : 'check'}
+                          size={14}
+                          class={busy[l.id] === 'save' ? 'spin' : ''}
+                        />
                       </button>
-                      <button class="btn btn-sm" disabled={Boolean(busy[l.id])} onclick={cancelEdit}>
-                        Cancel
+                      <button
+                        class="btn btn-sm btn-icon"
+                        disabled={Boolean(busy[l.id])}
+                        title="Cancel"
+                        aria-label={`Cancel editing ${l.url}`}
+                        onclick={cancelEdit}
+                      >
+                        <Icon name="x" size={14} />
                       </button>
                     </div>
                   {:else}
-                    <div class="btn-row">
+                    <div class="btn-row" style="flex-wrap: nowrap">
                       <button
-                        class="btn btn-sm"
+                        class="btn btn-sm btn-icon"
                         disabled={Boolean(busy[l.id])}
                         aria-label={`Edit category and action for ${l.url}`}
+                        title="Edit category and action"
                         onclick={() => startEdit(l)}
                       >
-                        Edit
+                        <Icon name="edit" size={14} />
                       </button>
                       <button
-                        class="btn btn-sm"
+                        class="btn btn-sm btn-icon"
                         disabled={Boolean(busy[l.id])}
                         aria-label={`Refresh ${l.url} now`}
+                        title="Refresh now"
                         onclick={() => refresh(l)}
                       >
-                        {busy[l.id] === 'refresh' ? 'Refreshing…' : 'Refresh'}
+                        <Icon name="refresh" size={14} class={busy[l.id] === 'refresh' ? 'spin' : ''} />
                       </button>
                       <button
-                        class="btn btn-sm btn-danger"
+                        class="btn btn-sm btn-icon btn-danger"
                         disabled={Boolean(busy[l.id])}
                         aria-label={`Delete list ${l.url}`}
+                        title="Delete list"
                         onclick={() => remove(l)}
                       >
-                        Delete
+                        <Icon name="trash" size={14} />
                       </button>
                     </div>
                   {/if}

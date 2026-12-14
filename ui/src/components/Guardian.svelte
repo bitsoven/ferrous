@@ -2,6 +2,11 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt, fmtTime } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
+
+  const meta = sectionById('guardian');
 
   let guardian = $state(null);
   let pending = $state([]);
@@ -97,12 +102,14 @@
 </script>
 
 <div class="stack">
-  <div class="row spread">
-    <h2>Guardian</h2>
-    <button class="btn" onclick={load} disabled={loading}>
-      {loading ? 'Refreshing…' : 'Reload'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={load} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Refreshing…' : 'Reload'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error" role="alert">Could not load Guardian: {error}</div>
@@ -114,7 +121,7 @@
     <div class="grid-2">
       <div class="card">
         <div class="card-head">
-          <h3>Household pause</h3>
+          <h2>Household pause</h2>
           {#if guardian}
             <span class="badge {guardian.householdPaused ? 'badge-blocked' : 'badge-allowed'}">
               {guardian.householdPaused ? 'Paused' : 'Active'}
@@ -153,7 +160,7 @@
 
       <div class="card">
         <div class="card-head">
-          <h3>Alerts</h3>
+          <h2>Alerts</h2>
         </div>
         {#if guardian}
           <div class="stack" style="gap: 0.7rem">
@@ -184,8 +191,9 @@
 
     <div class="card">
       <div class="card-head">
-        <h3>Pending time requests</h3>
+        <h2>Pending time requests</h2>
         <button class="btn btn-sm" onclick={reloadRequests} disabled={loading}>
+          <Icon name="refresh" size={13} class={loading ? 'spin' : ''} />
           {loading ? 'Refreshing…' : 'Refresh'}
         </button>
       </div>
@@ -233,6 +241,7 @@
                         aria-label={`Approve ${r.minutes} minutes of ${r.category} for ${r.clientName || r.clientIp}`}
                         onclick={() => decide(r, true)}
                       >
+                        {#if requestBusy[r.id] !== 'approve'}<Icon name="check" size={13} />{/if}
                         {requestBusy[r.id] === 'approve' ? 'Approving…' : 'Approve'}
                       </button>
                       <button
@@ -241,6 +250,7 @@
                         aria-label={`Deny request from ${r.clientName || r.clientIp}`}
                         onclick={() => decide(r, false)}
                       >
+                        {#if requestBusy[r.id] !== 'deny'}<Icon name="x" size={13} />{/if}
                         {requestBusy[r.id] === 'deny' ? 'Denying…' : 'Deny'}
                       </button>
                     </div>
@@ -255,7 +265,7 @@
 
     <div class="card">
       <div class="card-head">
-        <h3>Recent decisions</h3>
+        <h2>Recent decisions</h2>
         <span class="small muted">Last 10</span>
       </div>
       {#if recent.length === 0}

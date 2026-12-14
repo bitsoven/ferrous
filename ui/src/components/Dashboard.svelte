@@ -9,7 +9,12 @@
     fmtTime,
     fmtUptime,
   } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
   import BarChart from './BarChart.svelte';
+
+  const meta = sectionById('dashboard');
 
   let status = $state(null);
   let recent = $state({ total: 0, entries: [] });
@@ -44,12 +49,14 @@
 </script>
 
 <div class="stack">
-  <div class="row spread">
-    <h2>Dashboard</h2>
-    <button class="btn" onclick={load} disabled={loading}>
-      {loading ? 'Refreshing…' : 'Refresh'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={load} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Refreshing…' : 'Refresh'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error" role="alert">Could not load the dashboard: {error}</div>
@@ -59,42 +66,63 @@
     <p class="loading" aria-live="polite">Loading status…</p>
   {:else if status}
     <div class="cards">
-      <div class="card">
-        <div class="stat-label">Queries</div>
+      <div class="card stat-card stat-card-hero">
+        <div class="stat-top">
+          <span class="stat-icon"><Icon name="activity" size={15} /></span>
+          <span class="stat-label">Queries</span>
+        </div>
         <div class="stat-value">{fmtInt(status.queriesTotal)}</div>
         <div class="stat-sub">all time</div>
       </div>
-      <div class="card">
-        <div class="stat-label">Blocked</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon danger"><Icon name="ban" size={15} /></span>
+          <span class="stat-label">Blocked</span>
+        </div>
         <div class="stat-value">{fmtInt(status.queriesBlocked)}</div>
         <div class="stat-sub">
           {fmtPercent(status.queriesBlocked, status.queriesTotal)} of queries
         </div>
       </div>
-      <div class="card">
-        <div class="stat-label">Cache hit ratio</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon ok"><Icon name="gauge" size={15} /></span>
+          <span class="stat-label">Cache hit ratio</span>
+        </div>
         <div class="stat-value">{fmtPercent(status.cacheHits, lookups)}</div>
         <div class="stat-sub">
           {fmtInt(status.cacheHits)} hits / {fmtInt(status.cacheMisses)} misses
         </div>
       </div>
-      <div class="card">
-        <div class="stat-label">Cache entries</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon neutral"><Icon name="database" size={15} /></span>
+          <span class="stat-label">Cache entries</span>
+        </div>
         <div class="stat-value">{fmtInt(status.cacheEntries)}</div>
         <div class="stat-sub">of {fmtInt(status.cacheCapacity)} capacity</div>
       </div>
-      <div class="card">
-        <div class="stat-label">Lists</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon"><Icon name="layers" size={15} /></span>
+          <span class="stat-label">Lists</span>
+        </div>
         <div class="stat-value">{fmtInt(status.listCount)}</div>
         <div class="stat-sub">subscriptions</div>
       </div>
-      <div class="card">
-        <div class="stat-label">Clients</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon"><Icon name="clients" size={15} /></span>
+          <span class="stat-label">Clients</span>
+        </div>
         <div class="stat-value">{fmtInt(status.clientCount)}</div>
         <div class="stat-sub">configured</div>
       </div>
-      <div class="card">
-        <div class="stat-label">Uptime</div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-icon neutral"><Icon name="clock" size={15} /></span>
+          <span class="stat-label">Uptime</span>
+        </div>
         <div class="stat-value">{fmtUptime(status.uptimeSecs)}</div>
         <div class="stat-sub">{status.version ? `Ferrous ${status.version}` : 'version unknown'}</div>
       </div>
@@ -103,7 +131,7 @@
     <div class="grid-2">
       <div class="card">
         <div class="card-head">
-          <h3>Last 7 days</h3>
+          <h2>Last 7 days</h2>
           <span class="small muted">total vs blocked</span>
         </div>
         {#if stats.days.length === 0}
@@ -115,7 +143,7 @@
 
       <div class="card">
         <div class="card-head">
-          <h3>Top blocked</h3>
+          <h2>Top blocked</h2>
           <span class="small muted">7 days</span>
         </div>
         {#if stats.topBlocked.length === 0}
@@ -136,7 +164,7 @@
 
   <div class="card">
     <div class="card-head">
-      <h3>Recent queries</h3>
+      <h2>Recent queries</h2>
       <span class="small muted">last 20</span>
     </div>
     {#if loading && !status}

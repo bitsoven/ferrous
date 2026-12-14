@@ -2,6 +2,11 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt } from '../lib/format.js';
+  import { sectionById } from '../lib/sections.js';
+  import Icon from '../lib/Icon.svelte';
+  import PageHeader from './PageHeader.svelte';
+
+  const meta = sectionById('wireguard');
 
   let wg = $state(null);
   let loaded = $state(false);
@@ -347,6 +352,7 @@
           aria-label="Copy server public key"
           onclick={() => copy(wg.serverPublicKey, 'server')}
         >
+          <Icon name={copiedKey === 'server' ? 'check' : 'copy'} size={13} />
           {copiedKey === 'server' ? 'Copied' : 'Copy'}
         </button>
       {/if}
@@ -358,12 +364,14 @@
 {/snippet}
 
 <div class="stack">
-  <div class="row spread">
-    <h2>WireGuard</h2>
-    <button class="btn" onclick={load} disabled={loading}>
-      {loading ? 'Refreshing…' : 'Reload'}
-    </button>
-  </div>
+  <PageHeader title={meta.title} subtitle={meta.subtitle}>
+    {#snippet actions()}
+      <button class="btn" onclick={load} disabled={loading}>
+        <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
+        {loading ? 'Refreshing…' : 'Reload'}
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if error}
     <div class="alert alert-error" role="alert">Could not load WireGuard: {error}</div>
@@ -375,7 +383,7 @@
     {#if !wg.configured}
       <div class="card">
         <div class="card-head">
-          <h3>Set up WireGuard</h3>
+          <h2>Set up WireGuard</h2>
           <span class="badge badge-muted">Not configured</span>
         </div>
         <form class="form-grid wg-form" onsubmit={onSetup}>
@@ -421,7 +429,7 @@
     {:else if !wg.enabled}
       <div class="card">
         <div class="card-head">
-          <h3>WireGuard is off</h3>
+          <h2>WireGuard is off</h2>
           <span class="badge badge-muted">Disabled</span>
         </div>
         <div class="wg-info">
@@ -469,7 +477,7 @@
     {:else}
       <div class="card">
         <div class="card-head">
-          <h3>Server</h3>
+          <h2>Server</h2>
           <span class="badge badge-allowed">Enabled</span>
         </div>
         <div class="wg-info">
@@ -487,7 +495,7 @@
 
       <div class="card">
         <div class="card-head">
-          <h3>Settings</h3>
+          <h2>Settings</h2>
         </div>
         <div class="btn-row">
           <button
@@ -533,7 +541,7 @@
 
       <div class="card">
         <div class="card-head">
-          <h3>Add peer</h3>
+          <h2>Add peer</h2>
         </div>
         <form class="form-grid" onsubmit={onAdd}>
           <label class="field grow">
@@ -578,6 +586,10 @@
       </div>
 
       <div class="card">
+        <div class="card-head">
+          <h2>Peers</h2>
+          <span class="small muted">{wg.peers.length} {wg.peers.length === 1 ? 'peer' : 'peers'}</span>
+        </div>
         {#if wg.peers.length === 0}
           <p class="empty">No WireGuard peers yet. Add one above.</p>
         {:else}
@@ -619,6 +631,7 @@
                             aria-label={`Copy public key for ${p.name || p.tunnelIp}`}
                             onclick={() => copy(p.publicKey, `peer-${p.id}`)}
                           >
+                            <Icon name={copiedKey === `peer-${p.id}` ? 'check' : 'copy'} size={13} />
                             {copiedKey === `peer-${p.id}` ? 'Copied' : 'Copy'}
                           </button>
                         {/if}
@@ -655,6 +668,7 @@
                         aria-label={`Delete peer ${p.name || p.tunnelIp}`}
                         onclick={() => remove(p)}
                       >
+                        {#if busy[p.id] !== 'delete'}<Icon name="trash" size={13} />{/if}
                         {busy[p.id] === 'delete' ? 'Deleting…' : 'Delete'}
                       </button>
                     </td>
@@ -688,8 +702,10 @@
       </h2>
 
       <div class="alert alert-error" role="alert">
-        <strong>Shown once — save it now.</strong> The private key and client profile are not stored
-        by Ferrous and cannot be shown again after you close this dialog.
+        <span>
+          <strong>Shown once — save it now.</strong> The private key and client profile are not stored
+          by Ferrous and cannot be shown again after you close this dialog.
+        </span>
       </div>
 
       {#if copyError}
@@ -707,6 +723,7 @@
               aria-label="Copy private key"
               onclick={() => copy(created.privateKey, 'private')}
             >
+              <Icon name={copiedKey === 'private' ? 'check' : 'copy'} size={13} />
               {copiedKey === 'private' ? 'Copied' : 'Copy'}
             </button>
           {/if}
@@ -729,6 +746,7 @@
               aria-label="Copy client profile"
               onclick={() => copy(created.clientConfig, 'profile')}
             >
+              <Icon name={copiedKey === 'profile' ? 'check' : 'copy'} size={13} />
               {copiedKey === 'profile' ? 'Copied' : 'Copy'}
             </button>
           {/if}
@@ -755,15 +773,28 @@
 <style>
   .wg-info {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 0.7rem;
+  }
+
+  .wg-info > div {
+    min-width: 0;
+    padding: 0.65rem 0.8rem;
+    background: var(--field-bg);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+  }
+
+  .wg-info .mono {
+    margin-top: 0.2rem;
+    font-size: 0.84rem;
   }
 
   .wg-key {
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
-    margin-top: 0.75rem;
+    gap: 0.4rem;
+    margin-top: 0.85rem;
     min-width: 0;
   }
 
@@ -777,17 +808,20 @@
   .wg-key-row code {
     flex: 1 1 12rem;
     min-width: 0;
+    padding: 0.42rem 0.6rem;
+    font-size: 0.8rem;
   }
 
   .wg-pre {
     margin: 0;
-    padding: 0.6rem 0.7rem;
-    background: var(--bg);
+    padding: 0.75rem 0.85rem;
+    background: var(--field-bg);
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: 11px;
+    color: var(--text-2);
     font-family: var(--mono);
-    font-size: 0.8rem;
-    line-height: 1.45;
+    font-size: 0.78rem;
+    line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -795,10 +829,19 @@
   }
 
   .wg-dialog {
-    width: min(620px, 100%);
-    max-height: calc(100vh - 2rem);
-    max-height: calc(100dvh - 2rem);
-    overflow-y: auto;
+    width: min(640px, 100%);
+  }
+
+  .wg-dialog .wg-key {
+    margin-top: 0;
+  }
+
+  .wg-dialog h3 {
+    font-size: 0.7rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.085em;
+    color: var(--muted);
   }
 
   .wg-form input {
