@@ -4,10 +4,10 @@
 //! against Pi-hole and AdGuard Home.
 
 use std::future::Future;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ferrous_blocklist::Verdict;
@@ -20,24 +20,20 @@ use hickory_server::proto::rr::rdata::{A, AAAA};
 use hickory_server::proto::rr::{DNSClass, RData, Record, RecordType};
 use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseInfo};
 use hickory_server::zone_handler::MessageResponseBuilder;
-use tracing::{error, info, warn};
+use tracing::{error, warn};
 
 use crate::cache::{Cache, Key};
 use crate::config::Config;
 use crate::endpoint::Upstream;
 use crate::error::{Error, Result};
-use crate::lists::{self, Filter};
+use crate::filter::Filter;
+use crate::listeners;
+use crate::lists;
 use crate::querylog::{Entry as LogEntry, QueryLog};
+use crate::state::Store;
 use crate::upstream;
 use crate::upstream_https;
 use crate::upstream_tls::DotClient;
-
-/// Idle TCP connections are dropped after this long, per hickory's listener
-/// contract. Without it a half-open client holds a task forever.
-const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Per-connection write buffer for TCP answers.
-const RESPONSE_BUFFER_SIZE: usize = 4096;
 
 /// TTL on synthesized block answers, matching Pi-hole's blocked TTL.
 const BLOCKED_TTL: u32 = 2;
@@ -48,9 +44,11 @@ pub async fn serve<F>(config: Config, shutdown: F) -> Result<()>
 where
     F: Future<Output = ()> + Send,
 {
-    let filter = lists::start(&config).await?;
+    let store = Arc::new(Store::open(config.state_db.as_deref())?);
+    let filter = lists::start(&config, Arc::clone(&store)).await?;
     let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
-    let query_log = start_query_log(&config)?;
+    let query_log = listeners::start_query_log(&config)?;
+    let admin = listeners::start_api(&config, store, filter.clone(), Arc::clone(&cache))?;
     let extra_roots = match &config.upstream_ca_cert {
         Some(path) => crate::tls::load_trust_roots(path)?,
         None => Vec::new(),
@@ -65,147 +63,16 @@ where
     };
     let mut server = Server::new(forwarder);
 
-    register_listeners(&mut server, &config).await?;
-    log_cache_ready(&cache);
-    run_until_shutdown(&mut server, shutdown).await?;
+    listeners::register_listeners(&mut server, &config).await?;
+    listeners::log_cache_ready(&cache);
+    listeners::run_until_shutdown(&mut server, shutdown).await?;
 
     // Dropping the server releases the handler's Arcs, so the cache and the log
     // writer can be flushed rather than abandoned.
     drop(server);
-    finish(&cache, query_log);
+    listeners::stop_api(admin).await;
+    listeners::finish(&cache, query_log);
     Ok(())
-}
-
-async fn register_listeners(server: &mut Server<Forwarder>, config: &Config) -> Result<()> {
-    for addr in &config.listen {
-        let (udp, tcp) = bind(*addr).await?;
-        server.register_socket(udp);
-        server.register_listener(tcp, TCP_REQUEST_TIMEOUT, RESPONSE_BUFFER_SIZE);
-        info!(%addr, "listening for DNS");
-    }
-
-    if config.tls_listen.is_none() && config.doh_listen.is_none() {
-        return Ok(());
-    }
-    let (Some(cert), Some(key)) = (config.tls_cert.as_deref(), config.tls_key.as_deref()) else {
-        return Err(Error::Config(
-            "tls listeners require tls_cert and tls_key".into(),
-        ));
-    };
-    let resolver = crate::tls::load_resolver(cert, key)?;
-
-    if let Some(addr) = config.tls_listen {
-        let listener = bind_tcp(addr).await?;
-        server.register_tls_listener(listener, TCP_REQUEST_TIMEOUT, Arc::clone(&resolver))?;
-        info!(%addr, "listening for DNS-over-TLS");
-    }
-
-    if let Some(addr) = config.doh_listen {
-        let listener = bind_tcp(addr).await?;
-        server.register_https_listener(
-            listener,
-            TCP_REQUEST_TIMEOUT,
-            resolver,
-            None,
-            config.doh_path.clone(),
-        )?;
-        info!(%addr, path = %config.doh_path, "listening for DNS-over-HTTPS");
-    }
-    Ok(())
-}
-
-async fn run_until_shutdown<F>(server: &mut Server<Forwarder>, shutdown: F) -> Result<()>
-where
-    F: Future<Output = ()> + Send,
-{
-    let token = server.shutdown_token().clone();
-    let mut cancelled = false;
-    tokio::select! {
-        result = server.block_until_done() => result?,
-        () = shutdown => {
-            info!("shutting down");
-            token.cancel();
-            cancelled = true;
-        }
-    }
-    if cancelled {
-        server.block_until_done().await?;
-    }
-    Ok(())
-}
-
-fn log_cache_ready(cache: &Mutex<Cache>) {
-    let cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    info!(
-        capacity = cache.capacity(),
-        entries = cache.len(),
-        "response cache ready"
-    );
-}
-
-fn finish(cache: &Mutex<Cache>, query_log: Option<Arc<QueryLog>>) {
-    log_cache_stats(cache);
-    if let Some(log) = query_log
-        && let Ok(log) = Arc::try_unwrap(log)
-    {
-        info!(dropped = log.dropped(), "stopping query log");
-        log.shutdown();
-    }
-}
-
-fn start_query_log(config: &Config) -> Result<Option<Arc<QueryLog>>> {
-    let Some(path) = &config.query_log else {
-        return Ok(None);
-    };
-    let log = QueryLog::start(path, config.query_log_retention_days)
-        .map_err(|err| Error::QueryLog(err.to_string()))?;
-    info!(
-        path = %path.display(),
-        retention_days = config.query_log_retention_days,
-        "query log enabled"
-    );
-    Ok(Some(Arc::new(log)))
-}
-
-fn log_cache_stats(cache: &Mutex<Cache>) {
-    let cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let stats = cache.stats();
-    info!(
-        entries = cache.len(),
-        hits = stats.hits,
-        misses = stats.misses,
-        inserts = stats.inserts,
-        evictions = stats.evictions,
-        expired = stats.expired,
-        rejected = stats.rejected,
-        "response cache stats"
-    );
-}
-
-async fn bind(addr: SocketAddr) -> Result<(tokio::net::UdpSocket, tokio::net::TcpListener)> {
-    bind_pair(addr)
-        .await
-        .map_err(|source| Error::Bind { addr, source })
-}
-
-async fn bind_tcp(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
-    tokio::net::TcpListener::bind(addr)
-        .await
-        .map_err(|source| Error::Bind { addr, source })
-}
-
-async fn bind_pair(
-    addr: SocketAddr,
-) -> std::io::Result<(tokio::net::UdpSocket, tokio::net::TcpListener)> {
-    let udp = tokio::net::UdpSocket::bind(addr).await?;
-    // Bind TCP to the address the OS actually assigned, so `:0` yields one port
-    // for both protocols instead of two unrelated ephemeral ports.
-    let tcp = tokio::net::TcpListener::bind(udp.local_addr()?).await?;
-    Ok((udp, tcp))
 }
 
 fn upstream_http_client(ca: Option<&Path>) -> Result<reqwest::Client> {
@@ -223,7 +90,7 @@ fn upstream_http_client(ca: Option<&Path>) -> Result<reqwest::Client> {
         .map_err(|err| Error::Tls(format!("upstream http client: {err}")))
 }
 
-struct Forwarder {
+pub(crate) struct Forwarder {
     upstreams: Vec<Upstream>,
     dot: DotClient,
     http: reqwest::Client,
@@ -343,7 +210,7 @@ impl Forwarder {
         meta: Option<&QueryMeta>,
     ) -> (ResponseInfo, bool) {
         if let Some(meta) = meta
-            && self.filter.verdict(&meta.name) == Verdict::Blocked
+            && self.filter.classify(request.src().ip(), &meta.name) == Verdict::Blocked
         {
             return (send_blocked(request, response_handle).await, true);
         }

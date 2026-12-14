@@ -1,0 +1,238 @@
+// Thin fetch wrapper for the Ferrous admin API (same-origin, relative /api only).
+const TOKEN_KEY = 'ferrous.token';
+let unauthorizedHandler = null;
+
+export function onUnauthorized(fn) {
+  unauthorizedHandler = fn;
+}
+
+export function getToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); the token just won't persist.
+  }
+}
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function request(path, { method = 'GET', body } = {}) {
+  const headers = { Accept: 'application/json' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('Could not reach the Ferrous API. Is the server running?', 0);
+  }
+
+  const text = res.status === 204 ? '' : await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    const message =
+      (data && typeof data.error === 'string' && data.error) ||
+      (text && text.trim().slice(0, 200)) ||
+      `Request failed (HTTP ${res.status})`;
+    if (res.status === 401) unauthorizedHandler?.();
+    throw new ApiError(message, res.status);
+  }
+  return data;
+}
+
+// Read endpoints may return a bare array or a keyed object; accept both.
+export function asArray(data, key) {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data[key])) return data[key];
+  return [];
+}
+
+function asObject(data, key) {
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    return data[key] && typeof data[key] === 'object' ? data[key] : data;
+  }
+  return {};
+}
+
+const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+
+function normalizeList(l) {
+  return {
+    id: l.id,
+    url: l.url ?? '',
+    format: l.format ?? '',
+    intervalHours: num(l.intervalHours),
+    enabled: Boolean(l.enabled),
+    blockedRules: num(l.blockedRules),
+    allowedRules: num(l.allowedRules),
+    skipped: num(l.skipped),
+    badRegex: num(l.badRegex),
+    lastError: l.lastError ?? l.last_error ?? '',
+    updatedUnix: l.updatedUnix ?? l.updated_unix ?? 0,
+  };
+}
+
+function normalizeClient(c) {
+  const raw = c.listIds ?? c.list_ids;
+  return {
+    id: c.id,
+    name: c.name ?? '',
+    ip: c.ip ?? '',
+    enabled: c.enabled === undefined ? true : Boolean(c.enabled),
+    listIds: Array.isArray(raw) ? raw : [],
+  };
+}
+
+function normalizeLog(data) {
+  const entries = Array.isArray(data) ? data : asArray(data, 'entries');
+  const totalRaw = Array.isArray(data) ? entries.length : data?.total;
+  return {
+    total: num(totalRaw, entries.length),
+    entries: entries.map((e) => ({
+      ts: e.ts,
+      client: e.client ?? '',
+      name: e.name ?? '',
+      qtype: e.qtype ?? e.type ?? '',
+      rcode: e.rcode ?? '',
+      blocked: Boolean(e.blocked),
+      latencyUs: num(e.latencyUs ?? e.latency_us),
+    })),
+  };
+}
+
+function normalizeTop(data) {
+  if (!Array.isArray(data)) return [];
+  return data.map((item) => {
+    if (item && typeof item === 'object') {
+      return { key: String(item.key ?? item.name ?? item.ip ?? ''), count: num(item.count) };
+    }
+    return { key: String(item ?? ''), count: 0 };
+  });
+}
+
+function normalizeStats(data) {
+  const days = asArray(data, 'days').map((d) => ({
+    date: String(d?.date ?? ''),
+    total: num(d?.total),
+    blocked: num(d?.blocked),
+  }));
+  const obj = asObject(data, 'stats');
+  return {
+    days,
+    topBlocked: normalizeTop(data?.topBlocked ?? obj.topBlocked),
+    topClients: normalizeTop(data?.topClients ?? obj.topClients),
+  };
+}
+
+function query(params) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
+const idOf = (id) => encodeURIComponent(String(id));
+
+export const api = {
+  async status() {
+    const d = (await request('/status')) || {};
+    return {
+      version: d.version ?? '',
+      uptimeSecs: num(d.uptimeSecs ?? d.uptime_secs),
+      queriesTotal: num(d.queriesTotal ?? d.queries_total),
+      queriesBlocked: num(d.queriesBlocked ?? d.queries_blocked),
+      cacheEntries: num(d.cacheEntries ?? d.cache_entries),
+      cacheCapacity: num(d.cacheCapacity ?? d.cache_capacity),
+      cacheHits: num(d.cacheHits ?? d.cache_hits),
+      cacheMisses: num(d.cacheMisses ?? d.cache_misses),
+      listCount: num(d.listCount ?? d.list_count),
+      clientCount: num(d.clientCount ?? d.client_count),
+    };
+  },
+
+  async lists() {
+    const d = await request('/lists');
+    return asArray(d, 'lists').map(normalizeList);
+  },
+
+  addList(body) {
+    return request('/lists', { method: 'POST', body }).then((d) => (d ? normalizeList(d) : d));
+  },
+
+  updateList(id, body) {
+    return request(`/lists/${idOf(id)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeList(d) : d,
+    );
+  },
+
+  deleteList(id) {
+    return request(`/lists/${idOf(id)}`, { method: 'DELETE' });
+  },
+
+  refreshList(id) {
+    return request(`/lists/${idOf(id)}/refresh`, { method: 'POST' }).then((d) =>
+      d ? normalizeList(d) : d,
+    );
+  },
+
+  async clients() {
+    const d = await request('/clients');
+    return asArray(d, 'clients').map(normalizeClient);
+  },
+
+  addClient(body) {
+    return request('/clients', { method: 'POST', body }).then((d) =>
+      d ? normalizeClient(d) : d,
+    );
+  },
+
+  updateClient(id, body) {
+    return request(`/clients/${idOf(id)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeClient(d) : d,
+    );
+  },
+
+  deleteClient(id) {
+    return request(`/clients/${idOf(id)}`, { method: 'DELETE' });
+  },
+
+  async queryLog({ limit = 100, offset = 0, blocked, client } = {}) {
+    const qs = query({ limit, offset, blocked, client });
+    return normalizeLog(await request(`/querylog${qs}`));
+  },
+
+  async stats(days = 7) {
+    return normalizeStats(await request(`/stats${query({ days })}`));
+  },
+};

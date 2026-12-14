@@ -1,277 +1,317 @@
-//! Fetching, parsing, refreshing and swapping blocklists.
+//! Blocklist loading, refresh and matcher installation, driven by the store.
 //!
-//! The compiled [`Engine`] sits behind an `Arc` in an `RwLock`. Query handling
-//! clones the `Arc` and classifies without holding the lock, so a refresh never
-//! stalls DNS traffic. A failed refresh keeps the previous rules (fail open).
+//! Config list settings seed an empty store; after that the SQLite rows are the
+//! source of truth, so the API can add, remove, disable and refresh lists.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use ferrous_blocklist::{
-    DEFAULT_BUNDLE, Engine, Format, Parsed, Verdict, detect, parse, parse_adlists_file,
-};
 use tracing::{info, warn};
 
-use crate::config::{Config, DEFAULT_INTERVAL_HOURS, ListSource};
+use crate::config::{Config, DEFAULT_INTERVAL_HOURS};
 use crate::error::{Error, Result};
+use crate::filter::{Filter, FilterState};
+use crate::source::{self, LoadOutcome};
+use crate::state::{ListRow, SeedList, Store};
 
-const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// How often the supervisor looks for lists that are due.
+const TICK: Duration = Duration::from_secs(60);
 
-/// Handle to the current matcher. Cheap to clone and safe to read concurrently.
-#[derive(Clone, Debug, Default)]
-pub struct Filter {
-    inner: Arc<RwLock<Arc<Engine>>>,
-}
-
-impl Filter {
-    pub fn new(engine: Engine) -> Self {
-        Self {
-            inner: Arc::new(RwLock::new(Arc::new(engine))),
-        }
+/// Seeds an empty store from config, loads every enabled list, and starts the
+/// refresh supervisor.
+pub async fn start(config: &Config, store: Arc<Store>) -> Result<Filter> {
+    let seeded = store.seed_lists(&resolve_seeds(config)?)?;
+    if seeded > 0 {
+        info!(seeded, "seeded blocklist subscriptions from config");
     }
 
-    pub fn verdict(&self, domain: &str) -> Verdict {
-        self.current().classify(domain)
-    }
-
-    /// Clones the current engine handle so classification runs lock-free.
-    fn current(&self) -> Arc<Engine> {
-        let guard = match self.inner.read() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        Arc::clone(&guard)
-    }
-
-    fn replace(&self, engine: Engine) {
-        let mut guard = match self.inner.write() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        *guard = Arc::new(engine);
-    }
-}
-
-/// One subscription and its most recently parsed rules.
-struct SourceSlot {
-    source: ListSource,
-    parsed: Parsed,
-}
-
-struct Shared {
-    filter: Filter,
-    client: reqwest::Client,
-    allowlist: Vec<String>,
-    slots: Mutex<Vec<SourceSlot>>,
-}
-
-/// Builds the initial engine and spawns a refresh task per source.
-///
-/// With no sources configured this returns an empty filter and touches nothing.
-pub async fn start(config: &Config) -> Result<Filter> {
-    let sources = resolve_sources(config)?;
-    let filter = Filter::default();
-    if sources.is_empty() {
-        return Ok(filter);
-    }
-
-    let client = http_client()?;
-    let fetched = fetch_all(&client, &sources).await;
-    let slots: Vec<SourceSlot> = sources
-        .into_iter()
-        .zip(fetched)
-        .map(|(source, parsed)| SourceSlot {
-            source,
-            parsed: parsed.unwrap_or_default(),
-        })
-        .collect();
-
-    let engine = build_engine(&slots, &config.allowlist);
-    info!(
-        blocked = engine.blocked_count(),
-        allowed = engine.allowed_count(),
-        "blocklists loaded"
-    );
-    filter.replace(engine);
-
-    let shared = Arc::new(Shared {
-        filter: filter.clone(),
-        client,
-        allowlist: config.allowlist.clone(),
-        slots: Mutex::new(slots),
-    });
-    for index in 0..shared.slot_count() {
-        tokio::spawn(refresh_loop(shared.clone(), index));
-    }
-
+    let client = source::http_client()?;
+    let filter = Filter::new();
+    load_all(&client, &store, &filter, &config.allowlist).await;
+    spawn_supervisor(client, Arc::clone(&store), filter.clone());
     Ok(filter)
 }
 
-fn resolve_sources(config: &Config) -> Result<Vec<ListSource>> {
-    let mut sources = Vec::new();
+fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
+    let mut seeds = Vec::new();
     if config.default_lists {
-        for list in DEFAULT_BUNDLE {
-            sources.push(ListSource {
+        for list in ferrous_blocklist::DEFAULT_BUNDLE {
+            seeds.push(SeedList {
                 url: list.url.to_string(),
-                interval_hours: DEFAULT_INTERVAL_HOURS,
                 format: "auto".to_string(),
+                interval_hours: DEFAULT_INTERVAL_HOURS,
             });
         }
     }
-    sources.extend(config.lists.iter().cloned());
-
+    for list in &config.lists {
+        seeds.push(SeedList {
+            url: list.url.clone(),
+            format: list.format.clone(),
+            interval_hours: list.interval_hours,
+        });
+    }
     if let Some(path) = &config.adlists_file {
         let text = std::fs::read_to_string(path)?;
-        for url in parse_adlists_file(&text) {
-            sources.push(ListSource {
+        for url in source::parse_adlists(&text) {
+            seeds.push(SeedList {
                 url,
-                interval_hours: DEFAULT_INTERVAL_HOURS,
                 format: "auto".to_string(),
+                interval_hours: DEFAULT_INTERVAL_HOURS,
             });
         }
     }
 
     let mut seen = HashSet::new();
-    sources.retain(|source| seen.insert(source.url.clone()));
-    Ok(sources)
+    seeds.retain(|seed| seen.insert(seed.url.clone()));
+    Ok(seeds)
 }
 
-fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .user_agent(concat!("ferrous/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|err| Error::ListFetch(err.to_string()))
-}
+async fn load_all(client: &reqwest::Client, store: &Store, filter: &Filter, allowlist: &[String]) {
+    let lists = match store.enabled_lists() {
+        Ok(lists) => lists,
+        Err(err) => {
+            warn!(error = %err, "could not read enabled lists from the state database");
+            Vec::new()
+        }
+    };
 
-/// Fetches and parses every source concurrently. Per-source failure is logged
-/// and yields `None` so the rest of the lists still load.
-async fn fetch_all(client: &reqwest::Client, sources: &[ListSource]) -> Vec<Option<Parsed>> {
     let mut tasks = tokio::task::JoinSet::new();
-    for (index, source) in sources.iter().cloned().enumerate() {
+    for row in lists {
         let client = client.clone();
-        tasks.spawn(async move { (index, load_one(&client, &source).await) });
+        let url = row.url.clone();
+        let format = row.format.clone();
+        tasks.spawn(async move { (row, source::load(&client, &url, &format).await) });
     }
 
-    let mut results: Vec<Option<Parsed>> = vec![None; sources.len()];
+    let mut state = FilterState {
+        lists: Vec::new(),
+        clients: store.client_scopes().unwrap_or_default(),
+        allow: source::build_allowlist(allowlist),
+    };
     while let Some(joined) = tasks.join_next().await {
         match joined {
-            Ok((index, Ok(parsed))) => results[index] = Some(parsed),
-            Ok((index, Err(err))) => {
-                warn!(url = %sources[index].url, error = %err, "list failed to load; continuing without it");
+            Ok((row, Ok((engine, outcome)))) => {
+                record(store, &row, &outcome);
+                state.set_list(row.id, engine);
             }
-            Err(err) => warn!(error = %err, "list fetch task failed"),
-        }
-    }
-    results
-}
-
-async fn load_one(client: &reqwest::Client, source: &ListSource) -> Result<Parsed> {
-    let text = fetch_text(client, &source.url).await?;
-    let requested =
-        Format::parse_name(&source.format).map_err(|err| Error::Config(err.to_string()))?;
-    let format = if requested == Format::Auto {
-        detect(&text)
-    } else {
-        requested
-    };
-    let parsed = parse(format, &text);
-    info!(
-        url = %source.url,
-        format = ?format,
-        blocked = parsed.blocked.len(),
-        allowed = parsed.allowed.len(),
-        skipped = parsed.skipped,
-        "list parsed"
-    );
-    Ok(parsed)
-}
-
-async fn fetch_text(client: &reqwest::Client, location: &str) -> Result<String> {
-    if location.starts_with("http://") || location.starts_with("https://") {
-        let response = client
-            .get(location)
-            .send()
-            .await
-            .map_err(|err| Error::ListFetch(format!("{location}: {err}")))?;
-        if !response.status().is_success() {
-            return Err(Error::ListFetch(format!(
-                "{location}: HTTP {}",
-                response.status()
-            )));
-        }
-        response
-            .text()
-            .await
-            .map_err(|err| Error::ListFetch(format!("{location}: {err}")))
-    } else {
-        let path = location.strip_prefix("file://").unwrap_or(location);
-        Ok(std::fs::read_to_string(path)?)
-    }
-}
-
-fn build_engine(slots: &[SourceSlot], allowlist: &[String]) -> Engine {
-    let mut engine = Engine::new();
-    for slot in slots {
-        engine.add_parsed(slot.parsed.clone());
-    }
-    for pattern in allowlist {
-        if !engine.add_allow_pattern(pattern) {
-            warn!(pattern = %pattern, "ignoring invalid allowlist pattern");
-        }
-    }
-    engine
-}
-
-impl Shared {
-    fn slot_count(&self) -> usize {
-        self.slots.lock().map_or(0, |guard| guard.len())
-    }
-
-    fn interval_for(&self, index: usize) -> Duration {
-        let hours = self
-            .slots
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(index).map(|slot| slot.source.interval_hours))
-            .unwrap_or(DEFAULT_INTERVAL_HOURS);
-        Duration::from_secs(hours.saturating_mul(3600))
-    }
-
-    fn source_for(&self, index: usize) -> Option<ListSource> {
-        let guard = self.slots.lock().ok()?;
-        guard.get(index).map(|slot| slot.source.clone())
-    }
-}
-
-async fn refresh_loop(shared: Arc<Shared>, index: usize) {
-    let interval = shared.interval_for(index);
-    loop {
-        tokio::time::sleep(interval).await;
-        refresh_one(&shared, index).await;
-    }
-}
-
-async fn refresh_one(shared: &Shared, index: usize) {
-    let Some(source) = shared.source_for(index) else {
-        return;
-    };
-    match load_one(&shared.client, &source).await {
-        Ok(parsed) => {
-            let engine = {
-                let mut guard = match shared.slots.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
+            Ok((row, Err(err))) => {
+                let outcome = LoadOutcome {
+                    error: Some(err.clone()),
+                    ..LoadOutcome::default()
                 };
-                guard[index].parsed = parsed;
-                build_engine(&guard, &shared.allowlist)
-            };
-            shared.filter.replace(engine);
-            info!(url = %source.url, "list refreshed");
+                record(store, &row, &outcome);
+            }
+            Err(err) => warn!(error = %err, "list load task failed"),
+        }
+    }
+    filter.replace(state);
+}
+
+/// Loads (or reloads) one list and installs its matcher. A failure records the
+/// error and keeps the previous matcher.
+async fn refresh_row(
+    client: &reqwest::Client,
+    store: &Store,
+    filter: &Filter,
+    row: &ListRow,
+) -> LoadOutcome {
+    match source::load(client, &row.url, &row.format).await {
+        Ok((engine, outcome)) => {
+            record(store, row, &outcome);
+            filter.with_mut(|state| state.set_list(row.id, engine));
+            outcome
         }
         Err(err) => {
-            warn!(url = %source.url, error = %err, "list refresh failed; keeping previous rules");
+            warn!(url = %row.url, error = %err, "list load failed; keeping previous rules");
+            let outcome = LoadOutcome {
+                error: Some(err),
+                ..LoadOutcome::default()
+            };
+            record(store, row, &outcome);
+            outcome
         }
+    }
+}
+
+fn record(store: &Store, row: &ListRow, outcome: &LoadOutcome) {
+    if let Err(err) = store.record_list_load(row.id, outcome) {
+        warn!(url = %row.url, error = %err, "could not record list load");
+    }
+}
+
+fn spawn_supervisor(client: reqwest::Client, store: Arc<Store>, filter: Filter) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(TICK).await;
+            let now = unix_now();
+            let due: Vec<ListRow> = store
+                .enabled_lists()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| is_due(row, now))
+                .collect();
+            for row in due {
+                refresh_row(&client, &store, &filter, &row).await;
+            }
+        }
+    });
+}
+
+fn is_due(row: &ListRow, now: i64) -> bool {
+    match row.updated_unix {
+        None => true,
+        Some(attempted) => now.saturating_sub(attempted) >= (row.interval_hours as i64) * 3600,
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+// ------------------------------------------------ operations used by the API ----
+
+/// Re-fetches list `id` now. Returns whether the fetch succeeded; either way the
+/// store records the attempt.
+pub async fn refresh_list(
+    client: &reqwest::Client,
+    store: &Store,
+    filter: &Filter,
+    id: i64,
+) -> Result<bool> {
+    let row = store.list(id)?.ok_or(Error::NotFound)?;
+    let outcome = refresh_row(client, store, filter, &row).await;
+    Ok(outcome.error.is_none())
+}
+
+/// Compiles a newly inserted list and installs its matcher.
+pub async fn install_list(
+    client: &reqwest::Client,
+    store: &Store,
+    filter: &Filter,
+    id: i64,
+) -> Result<()> {
+    let row = store.list(id)?.ok_or(Error::NotFound)?;
+    let (engine, outcome) = source::load(client, &row.url, &row.format)
+        .await
+        .map_err(|err| {
+            let outcome = LoadOutcome {
+                error: Some(err.clone()),
+                ..LoadOutcome::default()
+            };
+            record(store, &row, &outcome);
+            Error::ListFetch(err)
+        })?;
+    record(store, &row, &outcome);
+    filter.with_mut(|state| state.set_list(row.id, engine));
+    Ok(())
+}
+
+/// Removes a list's matcher (deleted or disabled list).
+pub fn uninstall_list(filter: &Filter, id: i64) {
+    filter.with_mut(|state| state.remove_list(id));
+}
+
+/// Re-reads client assignments after a client change.
+pub fn sync_clients(store: &Store, filter: &Filter) -> Result<()> {
+    let clients = store.client_scopes()?;
+    filter.with_mut(|state| state.set_clients(clients));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Store;
+
+    fn config() -> Config {
+        Config {
+            listen: vec!["127.0.0.1:5300".parse().expect("addr")],
+            upstream: vec![crate::endpoint::Upstream::Udp(
+                "127.0.0.1:53".parse().expect("addr"),
+            )],
+            default_lists: true,
+            lists: vec![crate::config::ListSource {
+                url: "/tmp/ferrous-test-list.txt".to_string(),
+                interval_hours: 6,
+                format: "plain".to_string(),
+            }],
+            adlists_file: None,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn seeds_include_bundle_config_and_are_deduplicated() {
+        let seeds = resolve_seeds(&config()).expect("seeds");
+        assert_eq!(seeds.len(), 4, "3 bundle + 1 config");
+        assert!(
+            seeds
+                .iter()
+                .any(|seed| seed.url == "/tmp/ferrous-test-list.txt")
+        );
+        assert!(seeds.iter().any(|seed| seed.url.contains("StevenBlack")));
+    }
+
+    #[test]
+    fn due_uses_interval_and_last_attempt() {
+        let mut row = ListRow {
+            id: 1,
+            url: "https://x.test/l".into(),
+            format: "auto".into(),
+            interval_hours: 6,
+            enabled: true,
+            blocked_rules: 0,
+            allowed_rules: 0,
+            skipped: 0,
+            bad_regex: 0,
+            last_error: None,
+            updated_unix: Some(1_000),
+        };
+        assert!(!is_due(&row, 1_000 + 6 * 3600 - 1));
+        assert!(is_due(&row, 1_000 + 6 * 3600));
+        row.updated_unix = None;
+        assert!(is_due(&row, 0));
+    }
+
+    #[tokio::test]
+    async fn start_loads_seeded_local_lists_and_scopes() {
+        let path =
+            std::env::temp_dir().join(format!("ferrous-lists-test-{}.txt", std::process::id()));
+        std::fs::write(&path, "ads.example.com\n").expect("write list");
+
+        let mut config = config();
+        config.default_lists = false;
+        config.lists = vec![crate::config::ListSource {
+            url: path.to_string_lossy().into_owned(),
+            interval_hours: 24,
+            format: "plain".to_string(),
+        }];
+        config.allowlist = vec!["ok.example".to_string()];
+
+        let store = Arc::new(Store::open(None).expect("store"));
+        let filter = start(&config, Arc::clone(&store)).await.expect("start");
+
+        let ip: std::net::IpAddr = "192.0.2.50".parse().expect("ip");
+        assert_eq!(
+            filter.classify(ip, "ads.example.com"),
+            ferrous_blocklist::Verdict::Blocked
+        );
+        assert_eq!(
+            filter.classify(ip, "ok.example"),
+            ferrous_blocklist::Verdict::Allowed
+        );
+        assert_eq!(
+            filter.classify(ip, "clean.example"),
+            ferrous_blocklist::Verdict::Unlisted
+        );
+
+        let lists = store.lists().expect("lists");
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].blocked_rules, 1);
+        assert_eq!(lists[0].last_error, None);
+        assert!(lists[0].updated_unix.is_some());
     }
 }

@@ -1,0 +1,132 @@
+//! Wire DTOs shared with `Backend` implementations. JSON is camelCase.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusView {
+    pub version: String,
+    pub uptime_secs: u64,
+    pub queries_total: u64,
+    pub queries_blocked: u64,
+    pub cache_entries: usize,
+    pub cache_capacity: usize,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub list_count: usize,
+    pub client_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListView {
+    pub id: i64,
+    pub url: String,
+    pub format: String,
+    pub interval_hours: u64,
+    pub enabled: bool,
+    pub blocked_rules: usize,
+    pub allowed_rules: usize,
+    pub skipped: usize,
+    pub bad_regex: usize,
+    pub last_error: Option<String>,
+    pub updated_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewList {
+    pub url: String,
+    pub format: Option<String>,
+    pub interval_hours: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPatch {
+    pub enabled: Option<bool>,
+    pub interval_hours: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientView {
+    pub id: i64,
+    pub name: String,
+    pub ip: String,
+    pub enabled: bool,
+    pub list_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewClient {
+    pub name: String,
+    pub ip: String,
+    pub list_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientPatch {
+    pub name: Option<String>,
+    pub enabled: Option<bool>,
+    pub list_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryLogQuery {
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    pub blocked: Option<bool>,
+    pub client: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryLogPage {
+    pub total: u64,
+    pub entries: Vec<QueryEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryEntry {
+    pub ts: i64,
+    pub client: String,
+    pub name: String,
+    pub qtype: u16,
+    pub rcode: u16,
+    pub blocked: bool,
+    pub latency_us: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsQuery {
+    pub days: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsView {
+    pub days: Vec<DayStat>,
+    pub top_blocked: Vec<CountItem>,
+    pub top_clients: Vec<CountItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayStat {
+    pub date: String,
+    pub total: u64,
+    pub blocked: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CountItem {
+    pub key: String,
+    pub count: u64,
+}

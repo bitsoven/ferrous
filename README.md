@@ -45,12 +45,28 @@ benchmark number in this repository is estimated.
 The Phase 2 exit criterion — a week as the household's DNS server with zero
 noticed regressions — has not been attempted.
 
+**Phase 3 (admin API and UI)** — implemented:
+- axum REST API (`crates/api`): status, list CRUD + refresh, client CRUD with
+  per-client list assignment, query-log pages, stats. Bearer-token auth
+  (mandatory when bound off loopback), JSON errors, exact-path UI serving.
+- Svelte 5 SPA (`ui/`): dashboard, lists, clients, query log, stats; served from
+  `ui/dist` by the API at `/`.
+- persistent SQLite state for lists and clients; config list settings seed an
+  empty database, after which the API is authoritative. Per-client assignment is
+  enforced at query time and changes apply immediately.
+- still to prove: the Phase 3 exit criterion — a first-time user doing
+  add-client → assign-list → read-log through the UI alone. The UI was
+  browser-tested against a mock API and the real stack was verified over HTTP,
+  but not by a human click-through.
+
 ## Layout
 
 ```
-crates/core        DNS engine: config, upstream exchange, serving, list refresh
+crates/core        DNS engine: config, upstream exchange, serving, filtering
 crates/blocklist   format parsers, domain-suffix trie, matcher
+crates/api         axum REST API + UI static serving
 crates/cli         the `ferrous` binary
+ui/                Svelte admin SPA (build to ui/dist)
 bench/             comparison benchmark scripts and method
 ```
 
@@ -84,6 +100,20 @@ openssl s_client -connect 127.0.0.1:8530 -servername localhost -alpn dot \
   -CAfile /tmp/ferrous-certs/cert.pem -verify_return_error -brief </dev/null
 ```
 
+Admin UI and API are off until `api_listen` and `state_db` are set (see the
+example config). Build the UI once, then point `ui_dir` at it:
+
+```sh
+cd ui && npm ci && npm run build   # writes ui/dist
+# state_db = "/var/lib/ferrous/state.db"
+# api_listen = "127.0.0.1:5301"
+# ui_dir = "ui/dist"
+```
+
+Open `http://127.0.0.1:5301/` for the dashboard, lists, clients, query log and
+stats. A non-loopback `api_listen` refuses to start without `api_token`. Client
+entries assign lists by source IP; IPs with no entry use every enabled list.
+
 ## Check
 
 ```sh
@@ -99,5 +129,5 @@ themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
 
 ## Deliberately absent
 
-The `api` crate, upstream DoH/DoT/DoQ forwarding, DHCP, the web UI, and every
-Guardian Mode hook. Each arrives with its own phase (RULES §6).
+Upstream DoQ, DHCP, per-client time quotas (Guardian Mode), and the WireGuard
+cross-network path. Each arrives with its own phase (RULES §6).

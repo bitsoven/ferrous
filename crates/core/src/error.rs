@@ -30,6 +30,15 @@ pub enum Error {
     #[error("tls: {0}")]
     Tls(String),
 
+    #[error("not found")]
+    NotFound,
+
+    #[error("conflict: {0}")]
+    Conflict(String),
+
+    #[error("state database: {0}")]
+    State(String),
+
     #[error("dns protocol: {0}")]
     Proto(#[from] hickory_proto::ProtoError),
 

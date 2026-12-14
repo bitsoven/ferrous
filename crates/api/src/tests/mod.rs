@@ -1,0 +1,68 @@
+mod auth;
+mod clients;
+mod error;
+mod fake;
+mod lists;
+mod query;
+mod server;
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+    response::Response,
+};
+use serde_json::Value;
+use tower::ServiceExt;
+
+pub(crate) use fake::FakeBackend;
+
+use crate::{ApiConfig, router};
+
+pub(crate) fn test_app() -> (Arc<FakeBackend>, Router) {
+    let backend = FakeBackend::new();
+    let app = router(backend.clone(), ApiConfig::default());
+    (backend, app)
+}
+
+/// Sends a request with an optional JSON body and parses the JSON response
+/// (an empty body becomes `Value::Null`).
+pub(crate) async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    send(app, builder.body(body).expect("request builds")).await
+}
+
+pub(crate) async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = raw(app, request).await;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body collects");
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("response is JSON")
+    };
+    (status, value)
+}
+
+pub(crate) async fn raw(app: &Router, request: Request<Body>) -> Response {
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("router is infallible")
+}

@@ -92,6 +92,24 @@ pub struct Config {
     /// Exact DoH request path. hickory does not prefix-match; `/dns-query`.
     #[serde(default = "default_doh_path")]
     pub doh_path: String,
+
+    /// SQLite state database for subscriptions and clients. Unset uses
+    /// in-memory state: config lists still work, but API/UI changes do not
+    /// persist and no API listener is allowed.
+    #[serde(default)]
+    pub state_db: Option<PathBuf>,
+
+    /// Serve the admin REST API (and optionally the UI) on this address.
+    #[serde(default)]
+    pub api_listen: Option<SocketAddr>,
+
+    /// Bearer token required by the API. Mandatory for non-loopback listeners.
+    #[serde(default)]
+    pub api_token: Option<String>,
+
+    /// Directory containing the built UI (`index.html` + assets) to serve at `/`.
+    #[serde(default)]
+    pub ui_dir: Option<PathBuf>,
 }
 
 fn default_cache_capacity() -> usize {
@@ -126,6 +144,10 @@ impl Default for Config {
             tls_cert: None,
             tls_key: None,
             doh_path: DEFAULT_DOH_PATH.to_string(),
+            state_db: None,
+            api_listen: None,
+            api_token: None,
+            ui_dir: None,
         }
     }
 }
@@ -187,6 +209,42 @@ impl Config {
             )));
         }
         self.validate_tls()?;
+        self.validate_api()?;
+        Ok(())
+    }
+
+    fn validate_api(&self) -> Result<()> {
+        if self.api_listen.is_some() && self.state_db.is_none() {
+            return Err(Error::Config(
+                "api_listen requires state_db so list and client changes persist".into(),
+            ));
+        }
+        if self.ui_dir.is_some() && self.api_listen.is_none() {
+            return Err(Error::Config(
+                "ui_dir requires api_listen (the API serves the UI)".into(),
+            ));
+        }
+        if let Some(token) = &self.api_token
+            && token.trim().is_empty()
+        {
+            return Err(Error::Config("api_token must not be empty".into()));
+        }
+        if let Some(addr) = self.api_listen
+            && !addr.ip().is_loopback()
+            && self.api_token.is_none()
+        {
+            return Err(Error::Config(
+                "a non-loopback api_listen requires api_token".into(),
+            ));
+        }
+        if let Some(dir) = &self.ui_dir
+            && !dir.join("index.html").is_file()
+        {
+            return Err(Error::Config(format!(
+                "ui_dir `{}` does not contain index.html",
+                dir.display()
+            )));
+        }
         Ok(())
     }
 
@@ -218,253 +276,4 @@ impl Config {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse(text: &str) -> Result<Config> {
-        let config: Config = toml::from_str(text)?;
-        config.validate()?;
-        Ok(config)
-    }
-
-    const BASICS: &str = r#"
-        listen = ["127.0.0.1:5300"]
-        upstream = ["1.1.1.1:53"]
-    "#;
-
-    #[test]
-    fn parses_a_normal_config() {
-        let config = parse(
-            r#"
-            listen = ["127.0.0.1:5300"]
-            upstream = ["1.1.1.1:53", "9.9.9.9:53"]
-            "#,
-        )
-        .expect("valid config");
-        assert_eq!(config.listen.len(), 1);
-        assert_eq!(config.upstream.len(), 2);
-        assert!(config.lists.is_empty());
-        assert!(!config.default_lists);
-    }
-
-    #[test]
-    fn parses_phase1_sources_with_defaults() {
-        let config = parse(&format!(
-            r#"{BASICS}
-            default_lists = true
-            adlists_file = "adlists.list"
-            allowlist = ["trusted.example"]
-            [[lists]]
-            url = "https://lists.example/block.txt"
-            format = "abp"
-            "#
-        ))
-        .expect("valid config");
-
-        assert!(config.default_lists);
-        assert_eq!(config.lists.len(), 1);
-        assert_eq!(config.lists[0].interval_hours, DEFAULT_INTERVAL_HOURS);
-        assert_eq!(config.lists[0].format, "abp");
-        assert_eq!(config.allowlist, ["trusted.example"]);
-    }
-
-    #[test]
-    fn rejects_zero_interval() {
-        let err = parse(&format!(
-            r#"{BASICS}
-            [[lists]]
-            url = "https://lists.example/block.txt"
-            interval_hours = 0
-            "#
-        ))
-        .expect_err("zero interval");
-        assert!(matches!(err, Error::Config(m) if m.contains("interval_hours")));
-    }
-
-    #[test]
-    fn rejects_unknown_format() {
-        let err = parse(&format!(
-            r#"{BASICS}
-            [[lists]]
-            url = "https://lists.example/block.txt"
-            format = "rpz"
-            "#
-        ))
-        .expect_err("unknown format");
-        assert!(matches!(err, Error::Config(m) if m.contains("format")));
-    }
-
-    #[test]
-    fn parses_encrypted_upstreams_in_order() {
-        let config = parse(
-            r#"
-            listen = ["127.0.0.1:5300"]
-            upstream = [
-                "1.1.1.1:53",
-                "tls://1.1.1.1:853#cloudflare-dns.com",
-                "https://dns.quad9.net/dns-query",
-            ]
-            "#,
-        )
-        .expect("valid config");
-        assert_eq!(config.upstream.len(), 3);
-        assert!(matches!(config.upstream[0], Upstream::Udp(_)));
-        assert!(matches!(config.upstream[1], Upstream::Tls { .. }));
-        assert!(matches!(config.upstream[2], Upstream::Https { .. }));
-    }
-
-    #[test]
-    fn rejects_unparseable_upstream_entry() {
-        let err = parse(
-            r#"
-            listen = ["127.0.0.1:5300"]
-            upstream = ["tls://1.1.1.1:853"]
-            "#,
-        )
-        .expect_err("missing DoT server name");
-        assert!(matches!(err, Error::Toml(_)));
-    }
-
-    #[test]
-    fn rejects_empty_upstream() {
-        let err = parse(
-            r#"
-            listen = ["127.0.0.1:5300"]
-            upstream = []
-            "#,
-        )
-        .expect_err("empty upstream");
-        assert!(matches!(err, Error::Config(m) if m.contains("upstream")));
-    }
-
-    #[test]
-    fn rejects_missing_upstream() {
-        let err = parse(r#"listen = ["127.0.0.1:5300"]"#).expect_err("missing upstream");
-        assert!(matches!(err, Error::Toml(_)));
-    }
-
-    #[test]
-    fn rejects_empty_listen() {
-        let err = parse(
-            r#"
-            listen = []
-            upstream = ["1.1.1.1:53"]
-            "#,
-        )
-        .expect_err("empty listen");
-        assert!(matches!(err, Error::Config(m) if m.contains("listen")));
-    }
-
-    #[test]
-    fn rejects_unknown_keys() {
-        let err = parse(
-            r#"
-            listen = ["127.0.0.1:5300"]
-            upstream = ["1.1.1.1:53"]
-            cache = true
-            "#,
-        )
-        .expect_err("unknown key");
-        assert!(matches!(err, Error::Toml(_)));
-    }
-
-    #[test]
-    fn rejects_malformed_address() {
-        let err = parse(
-            r#"
-            listen = ["not-an-addr"]
-            upstream = ["1.1.1.1:53"]
-            "#,
-        )
-        .expect_err("bad addr");
-        assert!(matches!(err, Error::Toml(_)));
-    }
-
-    #[test]
-    fn phase2_defaults() {
-        let config = parse(BASICS).expect("valid config");
-        assert_eq!(config.cache_capacity, DEFAULT_CACHE_CAPACITY);
-        assert_eq!(config.query_log, None);
-        assert_eq!(
-            config.query_log_retention_days,
-            DEFAULT_QUERY_LOG_RETENTION_DAYS
-        );
-    }
-
-    #[test]
-    fn parses_cache_and_query_log_settings() {
-        let config = parse(&format!(
-            r#"{BASICS}
-            cache_capacity = 0
-            query_log = "/tmp/ferrous-queries.db"
-            query_log_retention_days = 30
-            "#
-        ))
-        .expect("valid config");
-        assert_eq!(config.cache_capacity, 0);
-        assert_eq!(
-            config.query_log.as_deref(),
-            Some(std::path::Path::new("/tmp/ferrous-queries.db"))
-        );
-        assert_eq!(config.query_log_retention_days, 30);
-    }
-
-    #[test]
-    fn rejects_out_of_range_retention() {
-        for days in [0, 366] {
-            let err = parse(&format!("{BASICS}\nquery_log_retention_days = {days}"))
-                .expect_err("bad retention");
-            assert!(matches!(err, Error::Config(m) if m.contains("query_log_retention_days")));
-        }
-    }
-
-    #[test]
-    fn parses_tls_listeners() {
-        let config = parse(&format!(
-            r#"{BASICS}
-            tls_listen = "127.0.0.1:8530"
-            doh_listen = "127.0.0.1:8443"
-            tls_cert = "/etc/ferrous/cert.pem"
-            tls_key = "/etc/ferrous/key.pem"
-            "#
-        ))
-        .expect("valid tls config");
-        assert_eq!(
-            config.tls_listen,
-            Some("127.0.0.1:8530".parse().expect("addr"))
-        );
-        assert_eq!(config.doh_path, DEFAULT_DOH_PATH);
-    }
-
-    #[test]
-    fn rejects_tls_listener_without_material() {
-        let err =
-            parse(&format!("{BASICS}\ntls_listen = \"127.0.0.1:8530\"")).expect_err("missing cert");
-        assert!(matches!(err, Error::Config(m) if m.contains("tls_cert")));
-    }
-
-    #[test]
-    fn rejects_material_without_listener() {
-        let err = parse(&format!(
-            r#"{BASICS}
-            tls_cert = "/etc/ferrous/cert.pem"
-            tls_key = "/etc/ferrous/key.pem"
-            "#
-        ))
-        .expect_err("orphan cert");
-        assert!(matches!(err, Error::Config(m) if m.contains("without")));
-    }
-
-    #[test]
-    fn rejects_bad_doh_path() {
-        for path in ["dns-query", "/dns-query/", "/"] {
-            let err = parse(&format!(
-                r#"{BASICS}
-                doh_path = "{path}"
-                "#
-            ))
-            .expect_err("bad doh path");
-            assert!(matches!(err, Error::Config(m) if m.contains("doh_path")));
-        }
-    }
-}
+mod tests;

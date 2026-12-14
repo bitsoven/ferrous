@@ -1,0 +1,139 @@
+use std::fmt::Display;
+
+use axum::{
+    Json,
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, PathRejection, QueryRejection},
+    },
+};
+
+use crate::{
+    ApiError,
+    dto::{
+        ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList, QueryLogPage,
+        QueryLogQuery, StatsQuery, StatsView, StatusView,
+    },
+    server::AppState,
+};
+
+const DEFAULT_LIMIT: usize = 100;
+const MIN_LIMIT: usize = 1;
+const MAX_LIMIT: usize = 1000;
+const DEFAULT_DAYS: u32 = 7;
+const MIN_DAYS: u32 = 1;
+const MAX_DAYS: u32 = 365;
+
+fn invalid(rejection: impl Display) -> ApiError {
+    ApiError::Invalid(rejection.to_string())
+}
+
+pub(crate) async fn get_status(
+    State(state): State<AppState>,
+) -> Result<Json<StatusView>, ApiError> {
+    Ok(Json(state.backend.status().await?))
+}
+
+pub(crate) async fn get_lists(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ListView>>, ApiError> {
+    Ok(Json(state.backend.lists().await?))
+}
+
+pub(crate) async fn add_list(
+    State(state): State<AppState>,
+    payload: Result<Json<NewList>, JsonRejection>,
+) -> Result<Json<ListView>, ApiError> {
+    let Json(new) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.add_list(new).await?))
+}
+
+pub(crate) async fn patch_list(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+    payload: Result<Json<ListPatch>, JsonRejection>,
+) -> Result<Json<ListView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    let Json(patch) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.patch_list(id, patch).await?))
+}
+
+pub(crate) async fn delete_list(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    state.backend.delete_list(id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub(crate) async fn refresh_list(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<ListView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    Ok(Json(state.backend.refresh_list(id).await?))
+}
+
+pub(crate) async fn get_clients(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ClientView>>, ApiError> {
+    Ok(Json(state.backend.clients().await?))
+}
+
+pub(crate) async fn add_client(
+    State(state): State<AppState>,
+    payload: Result<Json<NewClient>, JsonRejection>,
+) -> Result<Json<ClientView>, ApiError> {
+    let Json(new) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.add_client(new).await?))
+}
+
+pub(crate) async fn patch_client(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+    payload: Result<Json<ClientPatch>, JsonRejection>,
+) -> Result<Json<ClientView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    let Json(patch) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.patch_client(id, patch).await?))
+}
+
+pub(crate) async fn delete_client(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    state.backend.delete_client(id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub(crate) async fn get_querylog(
+    State(state): State<AppState>,
+    query: Result<Query<QueryLogQuery>, QueryRejection>,
+) -> Result<Json<QueryLogPage>, ApiError> {
+    let Query(query) = query.map_err(invalid)?;
+    let query = QueryLogQuery {
+        limit: Some(
+            query
+                .limit
+                .unwrap_or(DEFAULT_LIMIT)
+                .clamp(MIN_LIMIT, MAX_LIMIT),
+        ),
+        offset: Some(query.offset.unwrap_or_default()),
+        blocked: query.blocked,
+        client: query.client,
+    };
+    Ok(Json(state.backend.query_log(query).await?))
+}
+
+pub(crate) async fn get_stats(
+    State(state): State<AppState>,
+    query: Result<Query<StatsQuery>, QueryRejection>,
+) -> Result<Json<StatsView>, ApiError> {
+    let Query(query) = query.map_err(invalid)?;
+    let days = query.days.unwrap_or(DEFAULT_DAYS).clamp(MIN_DAYS, MAX_DAYS);
+    Ok(Json(
+        state.backend.stats(StatsQuery { days: Some(days) }).await?,
+    ))
+}

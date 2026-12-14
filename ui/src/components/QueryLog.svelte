@@ -1,0 +1,173 @@
+<script>
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api.js';
+  import { fmtInt, fmtLatencyMs, fmtRcode, fmtTime } from '../lib/format.js';
+
+  const LIMIT = 100;
+
+  let entries = $state([]);
+  let total = $state(0);
+  let offset = $state(0);
+  let loading = $state(true);
+  let error = $state('');
+
+  let clientInput = $state('');
+  let blockedOnly = $state(false);
+  let applied = $state({ client: '', blocked: false });
+
+  let seq = 0;
+
+  async function load(nextOffset = offset) {
+    const mine = ++seq;
+    loading = true;
+    error = '';
+    try {
+      const res = await api.queryLog({
+        limit: LIMIT,
+        offset: nextOffset,
+        blocked: applied.blocked ? true : undefined,
+        client: applied.client || undefined,
+      });
+      if (mine !== seq) return;
+      entries = res.entries;
+      total = res.total;
+      offset = nextOffset;
+    } catch (e) {
+      if (mine !== seq) return;
+      error = e.message;
+    } finally {
+      if (mine === seq) loading = false;
+    }
+  }
+
+  onMount(() => {
+    load(0);
+  });
+
+  function applyFilters(event) {
+    event?.preventDefault();
+    applied = { client: clientInput.trim(), blocked: blockedOnly };
+    load(0);
+  }
+
+  function clearFilters() {
+    clientInput = '';
+    blockedOnly = false;
+    applied = { client: '', blocked: false };
+    load(0);
+  }
+
+  function goto(nextOffset) {
+    load(Math.max(0, nextOffset));
+  }
+
+  let first = $derived(total === 0 ? 0 : offset + 1);
+  let last = $derived(Math.min(offset + entries.length, total));
+  let hasPrev = $derived(offset > 0 && !loading);
+  let hasNext = $derived(offset + LIMIT < total && !loading);
+</script>
+
+<div class="stack">
+  <div class="row spread">
+    <h2>Query log</h2>
+    <button class="btn" onclick={() => load(offset)} disabled={loading}>
+      {loading ? 'Loading…' : 'Refresh'}
+    </button>
+  </div>
+
+  <div class="card">
+    <form class="form-grid" onsubmit={applyFilters}>
+      <label class="field grow">
+        <span>Client IP</span>
+        <input
+          type="search"
+          name="client"
+          placeholder="e.g. 192.168.1.20"
+          inputmode="decimal"
+          autocomplete="off"
+          bind:value={clientInput}
+        />
+      </label>
+      <label class="check" style="align-self: flex-end; min-height: 2.3rem">
+        <input type="checkbox" bind:checked={blockedOnly} />
+        <span>Blocked only</span>
+      </label>
+      <button type="submit" class="btn btn-primary" disabled={loading}>Apply filters</button>
+      <button type="button" class="btn" onclick={clearFilters} disabled={loading}>Clear</button>
+    </form>
+  </div>
+
+  {#if error}
+    <div class="alert alert-error" role="alert">Could not load the query log: {error}</div>
+  {/if}
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Queries</h3>
+      <span class="small muted" aria-live="polite">
+        {#if total > 0}
+          Showing {fmtInt(first)}–{fmtInt(last)} of {fmtInt(total)}
+        {:else if !loading}
+          0 entries
+        {/if}
+      </span>
+    </div>
+
+    {#if loading && entries.length === 0}
+      <p class="loading" aria-live="polite">Loading query log…</p>
+    {:else if entries.length === 0}
+      <p class="empty">
+        {#if applied.client || applied.blocked}
+          No queries match these filters.
+        {:else}
+          No queries logged yet.
+        {/if}
+      </p>
+    {:else}
+      <div class="table-wrap" aria-busy={loading}>
+        <table class="wide" style="min-width: 720px">
+          <thead>
+            <tr>
+              <th>Time (local)</th>
+              <th>Client</th>
+              <th>Name</th>
+              <th>Type</th>
+              <th>Rcode</th>
+              <th>Blocked</th>
+              <th class="num">Latency</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each entries as e, i (offset + i)}
+              <tr>
+                <td class="nowrap small">{fmtTime(e.ts)}</td>
+                <td class="nowrap mono">{e.client || '—'}</td>
+                <td class="break mono" style="min-width: 12rem">{e.name || '—'}</td>
+                <td class="nowrap">{e.qtype || '—'}</td>
+                <td class="nowrap small">{fmtRcode(e.rcode)}</td>
+                <td class="nowrap">
+                  <span class="badge {e.blocked ? 'badge-blocked' : 'badge-allowed'}">
+                    {e.blocked ? 'Blocked' : 'Allowed'}
+                  </span>
+                </td>
+                <td class="num">{fmtLatencyMs(e.latencyUs)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+
+    <div class="row spread" style="margin-top: 0.75rem">
+      <span class="small muted">100 entries per page</span>
+      <div class="btn-row">
+        <button class="btn btn-sm" disabled={!hasPrev} onclick={() => goto(offset - LIMIT)}>
+          Previous
+        </button>
+        <button class="btn btn-sm" disabled={!hasNext} onclick={() => goto(offset + LIMIT)}>
+          Next
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
