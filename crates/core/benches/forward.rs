@@ -73,7 +73,7 @@ async fn harness() -> Harness {
 
     let config = ferrous_core::Config {
         listen: vec![listen],
-        upstream: vec![upstream],
+        upstream: vec![ferrous_core::Upstream::Udp(upstream)],
         ..ferrous_core::Config::default()
     };
 

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::endpoint::Upstream;
 use crate::error::{Error, Result};
 
 /// Upstream timeout. Hard-coded rather than configurable: a dead upstream must
@@ -33,8 +34,15 @@ pub struct Config {
     /// for local testing.
     pub listen: Vec<SocketAddr>,
 
-    /// Plain-DNS upstreams, tried in order.
-    pub upstream: Vec<SocketAddr>,
+    /// Upstreams, tried in order: `1.1.1.1:53` (plain UDP),
+    /// `tls://1.1.1.1:853#cloudflare-dns.com` (DoT), or
+    /// `https://cloudflare-dns.com/dns-query` (DoH).
+    pub upstream: Vec<Upstream>,
+
+    /// Extra trusted CA certificate(s) in PEM for DoT/DoH upstreams, e.g. a
+    /// private CA or a local test certificate. Public roots stay trusted.
+    #[serde(default)]
+    pub upstream_ca_cert: Option<PathBuf>,
 
     /// Subscribe to the built-in bundle (StevenBlack + AdGuard DNS + OISD small).
     #[serde(default)]
@@ -105,6 +113,7 @@ impl Default for Config {
         Self {
             listen: Vec::new(),
             upstream: Vec::new(),
+            upstream_ca_cert: None,
             default_lists: false,
             lists: Vec::new(),
             adlists_file: None,
@@ -283,6 +292,37 @@ mod tests {
         ))
         .expect_err("unknown format");
         assert!(matches!(err, Error::Config(m) if m.contains("format")));
+    }
+
+    #[test]
+    fn parses_encrypted_upstreams_in_order() {
+        let config = parse(
+            r#"
+            listen = ["127.0.0.1:5300"]
+            upstream = [
+                "1.1.1.1:53",
+                "tls://1.1.1.1:853#cloudflare-dns.com",
+                "https://dns.quad9.net/dns-query",
+            ]
+            "#,
+        )
+        .expect("valid config");
+        assert_eq!(config.upstream.len(), 3);
+        assert!(matches!(config.upstream[0], Upstream::Udp(_)));
+        assert!(matches!(config.upstream[1], Upstream::Tls { .. }));
+        assert!(matches!(config.upstream[2], Upstream::Https { .. }));
+    }
+
+    #[test]
+    fn rejects_unparseable_upstream_entry() {
+        let err = parse(
+            r#"
+            listen = ["127.0.0.1:5300"]
+            upstream = ["tls://1.1.1.1:853"]
+            "#,
+        )
+        .expect_err("missing DoT server name");
+        assert!(matches!(err, Error::Toml(_)));
     }
 
     #[test]

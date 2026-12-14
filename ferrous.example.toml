@@ -4,9 +4,17 @@
 # runs without privileges. Avoid 5353: macOS mDNS already owns it.
 listen = ["127.0.0.1:5300"]
 
-# Plain-DNS upstreams, tried in order. Use your own resolver addresses here if
-# you have them; these are public resolvers.
+# Upstreams, tried in order. Bare / udp:// = plain DNS; tls://ADDR:PORT#NAME =
+# DNS-over-TLS; https://HOST/PATH = DNS-over-HTTPS. Use your own resolver
+# addresses here if you have them; these are public resolvers.
 upstream = ["1.1.1.1:53", "9.9.9.9:53"]
+# upstream = [
+#   "tls://1.1.1.1:853#cloudflare-dns.com",
+#   "https://dns.quad9.net/dns-query",
+# ]
+# Extra CA bundle trusted for DoT/DoH upstreams (private CA or test cert).
+# Public roots stay trusted either way.
+# upstream_ca_cert = "/etc/ferrous/upstream-ca.pem"
 
 # Blocklists (Phase 1).
 # Built-in bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small.

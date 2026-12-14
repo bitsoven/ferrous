@@ -34,7 +34,13 @@ benchmark number in this repository is estimated.
   off the query path, drop-and-count under overload, graceful drain on shutdown.
 - DNS-over-TLS and DNS-over-HTTPS serving from one PEM certificate/key, with
   hickory setting ALPN (`dot` / `h2`) and matching the exact DoH path.
-- still to do: DoH/DoT/DoQ upstream forwarding, optional DHCP server.
+- encrypted upstreams: an ordered list mixing plain UDP, DoT
+  (`tls://ADDR#SERVER_NAME`) and DoH (`https://…/dns-query`), with optional
+  extra CA roots. DoT opens a fresh TLS connection per query (documented
+  shortcut); reuse is not implemented yet.
+- not implemented: DoQ upstream (no stable hickory 0.26 client; unverifiable
+  here) and the optional DHCP server (no consumer of client identity until
+  per-client config).
 
 The Phase 2 exit criterion — a week as the household's DNS server with zero
 noticed regressions — has not been attempted.

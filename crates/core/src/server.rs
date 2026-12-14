@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,10 +24,13 @@ use tracing::{error, info, warn};
 
 use crate::cache::{Cache, Key};
 use crate::config::Config;
+use crate::endpoint::Upstream;
 use crate::error::{Error, Result};
 use crate::lists::{self, Filter};
 use crate::querylog::{Entry as LogEntry, QueryLog};
 use crate::upstream;
+use crate::upstream_https;
+use crate::upstream_tls::DotClient;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
 /// contract. Without it a half-open client holds a task forever.
@@ -47,8 +51,14 @@ where
     let filter = lists::start(&config).await?;
     let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
     let query_log = start_query_log(&config)?;
+    let extra_roots = match &config.upstream_ca_cert {
+        Some(path) => crate::tls::load_trust_roots(path)?,
+        None => Vec::new(),
+    };
     let forwarder = Forwarder {
         upstreams: config.upstream.clone(),
+        dot: DotClient::with_extra_roots(extra_roots),
+        http: upstream_http_client(config.upstream_ca_cert.as_deref())?,
         filter,
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
@@ -198,8 +208,25 @@ async fn bind_pair(
     Ok((udp, tcp))
 }
 
+fn upstream_http_client(ca: Option<&Path>) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(crate::config::UPSTREAM_TIMEOUT)
+        .user_agent(concat!("ferrous/", env!("CARGO_PKG_VERSION")));
+    if let Some(path) = ca {
+        let pem = std::fs::read(path)?;
+        let cert = reqwest::Certificate::from_pem(&pem)
+            .map_err(|err| Error::Tls(format!("{}: {err}", path.display())))?;
+        builder = builder.add_root_certificate(cert);
+    }
+    builder
+        .build()
+        .map_err(|err| Error::Tls(format!("upstream http client: {err}")))
+}
+
 struct Forwarder {
-    upstreams: Vec<SocketAddr>,
+    upstreams: Vec<Upstream>,
+    dot: DotClient,
+    http: reqwest::Client,
     filter: Filter,
     cache: Arc<Mutex<Cache>>,
     query_log: Option<Arc<QueryLog>>,
@@ -255,11 +282,18 @@ impl Forwarder {
         let query = request.as_slice();
         let mut last_error = None;
 
-        for upstream_addr in &self.upstreams {
-            match upstream::exchange(*upstream_addr, query).await {
+        for upstream_spec in &self.upstreams {
+            let attempt = match upstream_spec {
+                Upstream::Udp(addr) => upstream::exchange(*addr, query).await,
+                Upstream::Tls { addr, server_name } => {
+                    self.dot.exchange(*addr, server_name, query).await
+                }
+                Upstream::Https { url } => upstream_https::exchange(&self.http, url, query).await,
+            };
+            match attempt {
                 Ok(message) => return Ok(message),
                 Err(err) => {
-                    warn!(upstream = %upstream_addr, error = %err, "upstream attempt failed");
+                    warn!(upstream = %upstream_spec, error = %err, "upstream attempt failed");
                     last_error = Some(err);
                 }
             }

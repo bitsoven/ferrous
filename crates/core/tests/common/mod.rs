@@ -96,7 +96,7 @@ pub async fn start_server(
     let listen = free_port();
     let mut config = Config {
         listen: vec![listen],
-        upstream: vec![upstream],
+        upstream: vec![ferrous_core::Upstream::Udp(upstream)],
         ..Config::default()
     };
     extra(&mut config);

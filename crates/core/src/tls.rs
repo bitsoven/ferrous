@@ -39,3 +39,18 @@ pub(crate) fn load_resolver(cert: &Path, key: &Path) -> Result<Arc<dyn ResolvesS
 
     Ok(Arc::new(SingleCertAndKey::from(certified)))
 }
+
+/// Loads PEM certificate(s) to trust as extra roots for encrypted upstreams.
+pub(crate) fn load_trust_roots(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
+    let roots = CertificateDer::pem_file_iter(path)
+        .map_err(|err| Error::Tls(format!("{}: {err}", path.display())))?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|err| Error::Tls(format!("{}: {err}", path.display())))?;
+    if roots.is_empty() {
+        return Err(Error::Tls(format!(
+            "{}: no CERTIFICATE blocks found",
+            path.display()
+        )));
+    }
+    Ok(roots)
+}
