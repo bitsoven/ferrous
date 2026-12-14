@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/blocklist"]
 
 [workspace.package]
 version = "0.0.0"
@@ -8,8 +8,11 @@ edition = "2024"
 
 [workspace.dependencies]
 ferrous-core = { path = "crates/core" }
+ferrous-blocklist = { path = "crates/blocklist" }
 
 async-trait = "0.1"
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 hickory-proto = "0.26.4"
 hickory-server = "0.26.4"
 

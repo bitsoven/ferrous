@@ -1,0 +1,109 @@
+||mds.nipa.co.th^
+||giqepofa.com^
+||hohosearch.com^
+||yessearches.com^
+||putrr*.com^
+||ashow.pcpop.com^
+||biggestplayer.cachefly.net^
+.bbelements.com^
+.doublepimp.com^
+||1100ad.com^
+||2performant.com^
+||adamoads.com^
+||adsmeda.com^
+||adsrvmedia.adk2.co^$important
+||adtech.com^
+||affsnetwork.com^
+||alephd.com^
+||apytrc.com^
+||az708531.vo.msecnd.net^
+||banner.dabi.ir^
+||bannery.hledejceny.cz^
+||bitmedia.io^
+||block.s*block.com^
+||buy-banner.com^
+||c.mfstatic.cz^
+||cdn.adk2.com^
+||costaction.com^
+||cpmterra.com^
+||dasistnews.net^
+||dc121677.com^
+||epom.com^
+||exitintel.com^
+||ext.movixhub.com^
+||gomakemerich1.com^
+||hgads.com^
+||hubrus.com^
+||join.xlgirls.com^
+||junbi-tracker.com^
+||landing.meendo.com^
+||lookfornews.net^
+||magicplayer-api.torrentstream.org^
+||magicplayer-s.acestream.net^
+||magicplayer-s.torrentstream.org^
+||mainclc.com^
+||measure.mf.cz^
+||mf*.advantage.as^
+||moguldom.com^
+||moneyplatform.biz^
+||onclicktop.com^
+||pketred.com^
+||redichat.com^
+||referrer.website^
+||serve.williamhill.com^
+||sexpennyauctions.com^
+||strands.com^
+||tapfiliate.com^
+||tracking.cirrusinsight.com^
+||tubecontext.com^
+||voluumtrk2.com^
+||wrmcfyzl.com^
+||www.fuze-hill*.xyz^
+||www.fuze-sea*.xyz^
+||yesadvertising.com^
+||zanox.com^
+||zeti.com^
+!+ PLATFORM(ios, ext_safari)
+!+ NOT_OPTIMIZED
+||o333o.com^
+!+ NOT_OPTIMIZED
+||dianomi.com^
+!+ NOT_OPTIMIZED
+||amazon-adsystem.com^
+!+ NOT_OPTIMIZED
+||vipads.live^
+!+ NOT_OPTIMIZED
+!
+! clickaine.com
+/^88\.208\.22\.[1234]:/
+/^88\.208\.22\.[1234]$/
+!
+! Ads in emails
+! Required for apps, because on some sites it's not blocked when there is "$third-party" modifier
+||netpub.media^
+!
+! https://github.com/AdguardTeam/AdguardFilters/issues/201620
+||154.199.255.184^
+!
+! https://github.com/AdguardTeam/AdguardFilters/issues/196097
+||tn.porngo.xxx^$badfilter
+!
+! https://github.com/AdguardTeam/AdguardFilters/issues/189721
+! Opera promo on third-party sites
+||88.208.46.222^
+!
+||z.nowscore.com^
+||zt2088.com^
+||ztyumn.ifeng.com^
+@@||ad.10010.com^
+@@||ad.abchina.com^
+@@||ad.kazakinfo.com^
+@@||ad.ourgame.com^
+@@||adcdn.pingan.com^
+@@||advert.kf5.com^
+@@||api.ads.tvb.com^
+@@||app-advertise.zhihuishu.com^
+@@||buyad.bi-xenon.cn^
+@@||captcha.su.baidu.com^
+@@||img.ads.tvb.com^
+||003store.com^

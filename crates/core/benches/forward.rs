@@ -74,6 +74,7 @@ async fn harness() -> Harness {
     let config = ferrous_core::Config {
         listen: vec![listen],
         upstream: vec![upstream],
+        ..ferrous_core::Config::default()
     };
 
     let (shutdown, wait) = tokio::sync::oneshot::channel();

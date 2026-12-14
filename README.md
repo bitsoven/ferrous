@@ -5,49 +5,64 @@ and AdGuard Home while reusing their blocklists and adding household-safety
 features neither has. The reasoning and full phase plan are in
 [PLAN.md](PLAN.md); the rules binding every change are in [RULES.md](RULES.md).
 
-## Status: Phase 0
+## Status
 
-Forwarding works end to end: UDP and TCP listeners, plain-DNS upstreams, TCP
-retry on truncation. **No filtering yet** — that is Phase 1 and it does not
-land before Phase 0's benchmark is settled.
+**Phase 0 (forwarding)** — done in code: UDP and TCP serving, plain-DNS
+upstreams with TCP retry on truncation. The competitor benchmark on a Pi Zero
+2 W is still owed; see `bench/`.
 
-The Phase 0 exit criterion is *not* met yet. It requires numbers measured
-against Pi-hole FTL and AdGuard Home on the same Raspberry Pi Zero 2 W, and
-this code has only been run on macOS. The tooling to do it is in `bench/`;
-`bench/README.md` states the method, and no number in this repository may be
-filled in from estimate.
+**Phase 1 (blocking engine)** — implemented:
+- parsers for hosts-file, Adblock-Plus syntax and plain domain lists on one
+  shared line reader; one internal representation (exact domain, `*` wildcard,
+  regex)
+- custom domain-suffix trie for exact/subdomain matching, criterion-benchmarked
+- allowlist (exact + `*` wildcard + `@@` list exceptions) overriding blocks
+- subscriptions with per-list refresh interval, local-file sources, and
+  Pi-hole `adlists.list` import
+- default bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small
+
+The Phase 1 exit criterion — classification matching Pi-hole for the same
+lists on a 500-ad / 500-clean set — has a committed harness
+(`crates/core/tests/real_lists.rs`, ignored by default because it downloads the
+live lists). The Pi-hole side of that comparison has not been run yet. No
+benchmark number in this repository is estimated.
 
 ## Layout
 
 ```
-crates/core   DNS engine: config, upstream exchange, serving
-crates/cli    the `ferrous` binary
-bench/        comparison benchmark scripts and method
+crates/core        DNS engine: config, upstream exchange, serving, list refresh
+crates/blocklist   format parsers, domain-suffix trie, matcher
+crates/cli         the `ferrous` binary
+bench/             comparison benchmark scripts and method
 ```
 
 ## Run
 
 ```sh
-cp ferrous.example.toml ferrous.toml   # edit listen/upstream
+cp ferrous.example.toml ferrous.toml   # edit listen/upstream/lists
 cargo run --release -- --config ferrous.toml
 dig @127.0.0.1 -p 5300 example.com A
 ```
 
-Port 53 needs root or `CAP_NET_BIND_SERVICE`. The example uses 5300 because
-macOS mDNS already owns 5353.
+With `default_lists = true` the three default lists are downloaded at startup
+(failure to fetch one is logged and the rest still load; a failed refresh keeps
+the previous rules). Port 53 needs root or `CAP_NET_BIND_SERVICE`. The example
+uses 5300 because macOS mDNS already owns 5353.
 
 ## Check
 
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo bench -p ferrous-blocklist --bench trie -- --quick
 cargo bench --bench forward -- --quick
+cargo test -p ferrous-core --test real_lists -- --ignored --nocapture   # network
 ```
 
-The criterion benchmark measures the forwarding path against itself, for
-regression tracking. Competitor comparison is `bench/load.sh`, not this.
+The criterion benchmarks measure the trie and the forwarding path against
+themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
 
 ## Deliberately absent
 
-`blocklist` and `api` crates, caching, DoH/DoT, DHCP, the web UI, and every
+The `api` crate, caching, DoH/DoT, DHCP, the web UI, query log, and every
 Guardian Mode hook. Each arrives with its own phase (RULES §6).

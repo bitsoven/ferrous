@@ -1,0 +1,16 @@
+[package]
+name = "ferrous-blocklist"
+description = "Blocklist parsing and domain matching for Ferrous"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+regex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "trie"
+harness = false

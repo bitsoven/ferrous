@@ -1,29 +1,70 @@
-//! TOML configuration for the forwarding resolver.
+//! TOML configuration.
 //!
-//! Phase 0 exposes only what the forwarding path needs: where to listen and
-//! which upstreams to ask. Options for later phases are deliberately absent
-//! (RULES §6).
+//! Phase 1 adds blocklist sources, an optional Pi-hole `adlists.list`, and an
+//! allowlist. Options for later phases are deliberately absent (RULES §6).
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
 
 /// Upstream timeout. Hard-coded rather than configurable: a dead upstream must
-/// not hang a query forever, and Phase 0 has no need to tune this.
+/// not hang a query forever, and nothing so far needs to tune this.
 pub(crate) const UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-#[derive(Debug, Clone, Deserialize)]
+/// Refresh interval for sources that do not set their own.
+pub const DEFAULT_INTERVAL_HOURS: u64 = 24;
+
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Addresses to serve DNS on. Port 53 needs elevated privileges; use 5353
+    /// Addresses to serve DNS on. Port 53 needs elevated privileges; use 5300
     /// for local testing.
     pub listen: Vec<SocketAddr>,
 
     /// Plain-DNS upstreams, tried in order.
     pub upstream: Vec<SocketAddr>,
+
+    /// Subscribe to the built-in bundle (StevenBlack + AdGuard DNS + OISD small).
+    #[serde(default)]
+    pub default_lists: bool,
+
+    /// Extra blocklist subscriptions.
+    #[serde(default)]
+    pub lists: Vec<ListSource>,
+
+    /// Path to a Pi-hole `adlists.list`; its URLs are added as subscriptions.
+    #[serde(default)]
+    pub adlists_file: Option<PathBuf>,
+
+    /// Domains (and their subdomains) or `*` wildcard patterns that always win
+    /// over block rules.
+    #[serde(default)]
+    pub allowlist: Vec<String>,
+}
+
+/// One blocklist subscription.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListSource {
+    /// `http(s)://` URL, or a local file path for static imports.
+    pub url: String,
+    /// How often to re-fetch. `0` is rejected; there is no "never refresh".
+    #[serde(default = "default_interval_hours")]
+    pub interval_hours: u64,
+    /// `auto` (default), `hosts`, `abp`, or `plain`.
+    #[serde(default = "default_format")]
+    pub format: String,
+}
+
+fn default_interval_hours() -> u64 {
+    DEFAULT_INTERVAL_HOURS
+}
+
+fn default_format() -> String {
+    "auto".to_string()
 }
 
 impl Config {
@@ -36,10 +77,23 @@ impl Config {
 
     fn validate(&self) -> Result<()> {
         if self.listen.is_empty() {
-            return Err(Error::Config("`listen` must not be empty"));
+            return Err(Error::Config("`listen` must not be empty".into()));
         }
         if self.upstream.is_empty() {
-            return Err(Error::Config("`upstream` must not be empty"));
+            return Err(Error::Config("`upstream` must not be empty".into()));
+        }
+        for source in &self.lists {
+            if source.interval_hours == 0 {
+                return Err(Error::Config(format!(
+                    "list `{}`: interval_hours must be at least 1",
+                    source.url
+                )));
+            }
+            if source.url.trim().is_empty() {
+                return Err(Error::Config("list url must not be empty".into()));
+            }
+            ferrous_blocklist::Format::parse_name(&source.format)
+                .map_err(|err| Error::Config(format!("list `{}`: {err}", source.url)))?;
         }
         Ok(())
     }
@@ -55,24 +109,78 @@ mod tests {
         Ok(config)
     }
 
+    const BASICS: &str = r#"
+        listen = ["127.0.0.1:5300"]
+        upstream = ["1.1.1.1:53"]
+    "#;
+
     #[test]
     fn parses_a_normal_config() {
         let config = parse(
             r#"
-            listen = ["127.0.0.1:5353"]
+            listen = ["127.0.0.1:5300"]
             upstream = ["1.1.1.1:53", "9.9.9.9:53"]
             "#,
         )
         .expect("valid config");
         assert_eq!(config.listen.len(), 1);
         assert_eq!(config.upstream.len(), 2);
+        assert!(config.lists.is_empty());
+        assert!(!config.default_lists);
+    }
+
+    #[test]
+    fn parses_phase1_sources_with_defaults() {
+        let config = parse(&format!(
+            r#"{BASICS}
+            default_lists = true
+            adlists_file = "adlists.list"
+            allowlist = ["trusted.example"]
+            [[lists]]
+            url = "https://lists.example/block.txt"
+            format = "abp"
+            "#
+        ))
+        .expect("valid config");
+
+        assert!(config.default_lists);
+        assert_eq!(config.lists.len(), 1);
+        assert_eq!(config.lists[0].interval_hours, DEFAULT_INTERVAL_HOURS);
+        assert_eq!(config.lists[0].format, "abp");
+        assert_eq!(config.allowlist, ["trusted.example"]);
+    }
+
+    #[test]
+    fn rejects_zero_interval() {
+        let err = parse(&format!(
+            r#"{BASICS}
+            [[lists]]
+            url = "https://lists.example/block.txt"
+            interval_hours = 0
+            "#
+        ))
+        .expect_err("zero interval");
+        assert!(matches!(err, Error::Config(m) if m.contains("interval_hours")));
+    }
+
+    #[test]
+    fn rejects_unknown_format() {
+        let err = parse(&format!(
+            r#"{BASICS}
+            [[lists]]
+            url = "https://lists.example/block.txt"
+            format = "rpz"
+            "#
+        ))
+        .expect_err("unknown format");
+        assert!(matches!(err, Error::Config(m) if m.contains("format")));
     }
 
     #[test]
     fn rejects_empty_upstream() {
         let err = parse(
             r#"
-            listen = ["127.0.0.1:5353"]
+            listen = ["127.0.0.1:5300"]
             upstream = []
             "#,
         )
@@ -82,7 +190,7 @@ mod tests {
 
     #[test]
     fn rejects_missing_upstream() {
-        let err = parse(r#"listen = ["127.0.0.1:5353"]"#).expect_err("missing upstream");
+        let err = parse(r#"listen = ["127.0.0.1:5300"]"#).expect_err("missing upstream");
         assert!(matches!(err, Error::Toml(_)));
     }
 
@@ -102,7 +210,7 @@ mod tests {
     fn rejects_unknown_keys() {
         let err = parse(
             r#"
-            listen = ["127.0.0.1:5353"]
+            listen = ["127.0.0.1:5300"]
             upstream = ["1.1.1.1:53"]
             cache = true
             "#,

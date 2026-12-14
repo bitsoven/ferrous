@@ -7,3 +7,21 @@ listen = ["127.0.0.1:5300"]
 # Plain-DNS upstreams, tried in order. Use your own resolver addresses here if
 # you have them; these are public resolvers.
 upstream = ["1.1.1.1:53", "9.9.9.9:53"]
+
+# Blocklists (Phase 1).
+# Built-in bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small.
+default_lists = true
+
+# Extra subscriptions. `url` may be http(s):// or a local file path.
+# [[lists]]
+# url = "https://lists.example.invalid/blocklist.txt"   # placeholder, replace
+# interval_hours = 24          # optional, default 24; 0 is rejected
+# format = "auto"              # auto | hosts | abp | plain
+
+# Import list URLs from a Pi-hole adlists.list (one URL per line, # comments).
+# adlists_file = "/etc/pihole/adlists.list"
+
+# Always allowed, winning over every block rule. Exact domains also cover their
+# subdomains; `*` wildcard patterns match hostnames (`*.wild.example` matches
+# subdomains only).
+# allowlist = ["trusted.example", "*.wild.example"]

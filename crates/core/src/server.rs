@@ -4,22 +4,25 @@
 //! against Pi-hole and AdGuard Home.
 
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use ferrous_blocklist::Verdict;
 use hickory_server::Server;
 use hickory_server::net::runtime::Time;
 use hickory_server::proto::op::{
-    Header, HeaderCounts, Message, MessageType, Metadata, ResponseCode,
+    Header, HeaderCounts, LowerQuery, Message, MessageType, Metadata, ResponseCode,
 };
-use hickory_server::proto::rr::Record;
+use hickory_server::proto::rr::rdata::{A, AAAA};
+use hickory_server::proto::rr::{RData, Record, RecordType};
 use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseInfo};
 use hickory_server::zone_handler::MessageResponseBuilder;
 use tracing::{error, info, warn};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
+use crate::lists::{self, Filter};
 use crate::upstream;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
@@ -29,14 +32,19 @@ const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Per-connection write buffer for TCP answers.
 const RESPONSE_BUFFER_SIZE: usize = 4096;
 
+/// TTL on synthesized block answers, matching Pi-hole's blocked TTL.
+const BLOCKED_TTL: u32 = 2;
+
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
 /// signal handling so the same entry point serves both the binary and tests.
 pub async fn serve<F>(config: Config, shutdown: F) -> Result<()>
 where
     F: Future<Output = ()> + Send,
 {
+    let filter = lists::start(&config).await?;
     let forwarder = Forwarder {
         upstreams: config.upstream.clone(),
+        filter,
     };
     let mut server = Server::new(forwarder);
 
@@ -77,6 +85,7 @@ async fn bind_pair(
 
 struct Forwarder {
     upstreams: Vec<SocketAddr>,
+    filter: Filter,
 }
 
 impl Forwarder {
@@ -97,7 +106,7 @@ impl Forwarder {
 
         // Config validation rejects an empty upstream list, so this is only
         // reachable if every upstream failed.
-        Err(last_error.unwrap_or(Error::Config("`upstream` must not be empty")))
+        Err(last_error.unwrap_or_else(|| Error::Config("`upstream` must not be empty".into())))
     }
 }
 
@@ -108,48 +117,122 @@ impl RequestHandler for Forwarder {
         request: &Request,
         mut response_handle: R,
     ) -> ResponseInfo {
-        let message = match self.resolve(request).await {
-            Ok(message) => message,
+        if let Some(name) = query_name(request)
+            && self.filter.verdict(&name) == Verdict::Blocked
+        {
+            return send_blocked(request, &mut response_handle).await;
+        }
+
+        match self.resolve(request).await {
+            Ok(message) => send_relayed(request, message, &mut response_handle).await,
             Err(err) => {
                 warn!(src = %request.src(), error = %err, "forwarding failed, answering servfail");
-                return reply(request, ResponseCode::ServFail, &mut response_handle).await;
-            }
-        };
-
-        let Message {
-            mut metadata,
-            answers,
-            authorities,
-            additionals,
-            edns,
-            ..
-        } = message;
-
-        // What we relay is a response, whatever the upstream put in its header.
-        metadata.message_type = MessageType::Response;
-
-        // Relay the upstream's EDNS (extended DNS errors, cookies, ...) but never
-        // advertise a payload larger than the client asked for.
-        let mut edns = edns.or_else(|| request.edns.clone());
-        if let (Some(edns), Some(client_edns)) = (edns.as_mut(), request.edns.as_ref()) {
-            edns.set_max_payload(client_edns.max_payload());
-        }
-
-        let response = MessageResponseBuilder::new(&request.queries, edns.as_ref()).build(
-            metadata,
-            &answers,
-            &authorities,
-            &[] as &[Record],
-            &additionals,
-        );
-
-        match response_handle.send_response(response).await {
-            Ok(info) => info,
-            Err(err) => {
-                error!(error = %err, "failed to send response");
-                serv_failed(request)
+                reply(request, ResponseCode::ServFail, &mut response_handle).await
             }
         }
+    }
+}
+
+async fn send_relayed<R: ResponseHandler>(
+    request: &Request,
+    message: Message,
+    response_handle: &mut R,
+) -> ResponseInfo {
+    let Message {
+        mut metadata,
+        answers,
+        authorities,
+        additionals,
+        edns,
+        ..
+    } = message;
+
+    // What we relay is a response, whatever the upstream put in its header.
+    metadata.message_type = MessageType::Response;
+
+    // Relay the upstream's EDNS (extended DNS errors, cookies, ...) but never
+    // advertise a payload larger than the client asked for.
+    let mut edns = edns.or_else(|| request.edns.clone());
+    if let (Some(edns), Some(client_edns)) = (edns.as_mut(), request.edns.as_ref()) {
+        edns.set_max_payload(client_edns.max_payload());
+    }
+
+    let response = MessageResponseBuilder::new(&request.queries, edns.as_ref()).build(
+        metadata,
+        &answers,
+        &authorities,
+        &[] as &[Record],
+        &additionals,
+    );
+
+    match response_handle.send_response(response).await {
+        Ok(info) => info,
+        Err(err) => {
+            error!(error = %err, "failed to send response");
+            serv_failed(request)
+        }
+    }
+}
+
+/// The lowercased query name when the request has exactly one question.
+/// Anything else is forwarded untouched (fail open).
+fn query_name(request: &Request) -> Option<String> {
+    let queries = request.queries.queries();
+    if queries.len() != 1 {
+        return None;
+    }
+    Some(
+        queries[0]
+            .name()
+            .to_string()
+            .trim_end_matches('.')
+            .to_ascii_lowercase(),
+    )
+}
+
+/// Answers a blocked query: `0.0.0.0` for A, `::` for AAAA, empty NOERROR for
+/// every other type, the same shape Pi-hole's NULL blocking mode returns.
+async fn send_blocked<R: ResponseHandler>(
+    request: &Request,
+    response_handle: &mut R,
+) -> ResponseInfo {
+    let Some(query) = request.queries.queries().first() else {
+        return serv_failed(request);
+    };
+    let answers = block_answers(query);
+
+    let mut metadata = Metadata::response_from_request(&request.metadata);
+    metadata.recursion_available = true;
+    metadata.authoritative = true;
+    metadata.response_code = ResponseCode::NoError;
+
+    let empty: &[Record] = &[];
+    let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref())
+        .build(metadata, &answers, empty, empty, empty);
+
+    match response_handle.send_response(response).await {
+        Ok(info) => info,
+        Err(err) => {
+            error!(error = %err, "failed to send blocked response");
+            serv_failed(request)
+        }
+    }
+}
+
+fn block_answers(query: &LowerQuery) -> Vec<Record> {
+    let name = query.original().name().clone();
+    match query.query_type() {
+        RecordType::A => vec![Record::from_rdata(
+            name,
+            BLOCKED_TTL,
+            RData::A(A(Ipv4Addr::UNSPECIFIED)),
+        )],
+        RecordType::AAAA => vec![Record::from_rdata(
+            name,
+            BLOCKED_TTL,
+            RData::AAAA(AAAA(Ipv6Addr::UNSPECIFIED)),
+        )],
+        _ => Vec::new(),
     }
 }
 

@@ -6,8 +6,10 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+ferrous-blocklist.workspace = true
 hickory-proto.workspace = true
 hickory-server.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
 serde.workspace = true
 toml.workspace = true

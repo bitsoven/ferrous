@@ -19,7 +19,10 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
 
     #[error("config: {0}")]
-    Config(&'static str),
+    Config(String),
+
+    #[error("list fetch: {0}")]
+    ListFetch(String),
 
     #[error("dns protocol: {0}")]
     Proto(#[from] hickory_proto::ProtoError),

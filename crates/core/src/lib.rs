@@ -5,9 +5,11 @@
 
 pub mod config;
 pub mod error;
+pub mod lists;
 mod server;
 mod upstream;
 
 pub use config::Config;
 pub use error::{Error, Result};
+pub use lists::Filter;
 pub use server::serve;
