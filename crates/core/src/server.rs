@@ -116,18 +116,26 @@ impl RequestHandler for Forwarder {
             }
         };
 
-        // shortcut: the request's OPT record is echoed instead of the upstream's,
-        // so upstream EDNS options (e.g. extended DNS errors) are dropped. Relay
-        // the upstream EDNS when a client actually needs them.
         let Message {
-            metadata,
+            mut metadata,
             answers,
             authorities,
             additionals,
+            edns,
             ..
         } = message;
 
-        let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref()).build(
+        // What we relay is a response, whatever the upstream put in its header.
+        metadata.message_type = MessageType::Response;
+
+        // Relay the upstream's EDNS (extended DNS errors, cookies, ...) but never
+        // advertise a payload larger than the client asked for.
+        let mut edns = edns.or_else(|| request.edns.clone());
+        if let (Some(edns), Some(client_edns)) = (edns.as_mut(), request.edns.as_ref()) {
+            edns.set_max_payload(client_edns.max_payload());
+        }
+
+        let response = MessageResponseBuilder::new(&request.queries, edns.as_ref()).build(
             metadata,
             &answers,
             &authorities,
