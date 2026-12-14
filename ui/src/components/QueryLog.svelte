@@ -147,7 +147,7 @@
                 <td class="nowrap small">{fmtRcode(e.rcode)}</td>
                 <td class="nowrap">
                   <span class="badge {e.blocked ? 'badge-blocked' : 'badge-allowed'}">
-                    {e.blocked ? 'Blocked' : 'Allowed'}
+                    {e.blocked ? 'Blocked' : 'Forwarded'}
                   </span>
                 </td>
                 <td class="num">{fmtLatencyMs(e.latencyUs)}</td>

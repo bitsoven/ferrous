@@ -149,3 +149,11 @@ A Python verification script (kept in the scratch area, not in the repo) re-pars
 - PASS `known_ad`: all 500 domains present in the union of the 3 blocklists
 - PASS `known_clean`: zero exact or parent-suffix overlap with any of the 3 blocklists
 - PASS `known_clean`: every domain present in Tranco top-10k; actual Tranco rank range 1–554
+
+## adguard-hostlist-compiled.sample
+
+- Source: https://adguardteam.github.io/HostlistsRegistry/assets/filter_2.txt (AdAway Default Blocklist, compiled by AdGuard hostlist-compiler)
+- Fetched: 2026-12-14
+- Lines: verbatim lines 1–12 and 14–45 (header `!` comments, `#` comments, `127.0.0.1 <domain>` hosts lines).
+- Why: real-world hybrid format — hosts entries under an ABP `!` header — that the first ABP parser skipped entirely (found when a user subscribed to filter_2 and got 0 blocked rules / 8562 skipped).
+- Full file at fetch time: 10596 lines, 6540 hosts entries, including `127.0.0.1 doubleclick.net` at line 3566.

@@ -134,6 +134,11 @@ fn parse_hosts(input: &str) -> Parsed {
     let mut parsed = Parsed::default();
 
     for line in Lines::new(input) {
+        // Hosts lists compiled under an ABP header keep `!` / `[Adblock Plus]`
+        // lines; they are headers, never entries.
+        if line.text.starts_with('!') || line.text.starts_with('[') {
+            continue;
+        }
         let content = line.before('#');
         if content.is_empty() {
             continue;
@@ -188,7 +193,13 @@ fn parse_abp(input: &str) -> Parsed {
 
     for line in Lines::new(input) {
         let text = line.text;
-        if text.starts_with('!') || text.starts_with('[') {
+        if text.starts_with('!') || text.starts_with('[') || text.starts_with('#') {
+            continue;
+        }
+        // HostlistsRegistry ships hosts lists under an ABP `!` header
+        // (`127.0.0.1 domain` lines): interpret those lines as hosts entries.
+        if looks_like_hosts_line(text) {
+            parse_hosts_line(line.before('#'), &mut parsed);
             continue;
         }
         if is_element_hiding(text) {
@@ -208,6 +219,15 @@ fn parse_abp(input: &str) -> Parsed {
     }
 
     parsed
+}
+
+/// True for `<ip> <hostname>...` lines regardless of the file's header format.
+fn looks_like_hosts_line(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some(ip), Some(_)) => ip.parse::<std::net::IpAddr>().is_ok(),
+        _ => false,
+    }
 }
 
 fn is_element_hiding(text: &str) -> bool {

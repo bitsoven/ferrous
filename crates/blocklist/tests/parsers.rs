@@ -250,6 +250,64 @@ fn plain_is_detected_from_bare_domains() {
     );
 }
 
+// ------------------------------------------------- mixed hosts + ABP ----
+
+#[test]
+fn abp_parser_accepts_hosts_lines_and_hash_comments() {
+    let input = "\
+! header
+[Adblock Plus]
+# [163.com]
+127.0.0.1 analytics.163.com
+0.0.0.0 ads.example.com # inline
+||abp.example^
+";
+    let parsed = parse(Format::AdblockPlus, input);
+
+    assert!(
+        parsed
+            .blocked
+            .contains(&Entry::Domain("analytics.163.com".into()))
+    );
+    assert!(
+        parsed
+            .blocked
+            .contains(&Entry::Domain("ads.example.com".into()))
+    );
+    assert!(
+        parsed
+            .blocked
+            .contains(&Entry::Domain("abp.example".into()))
+    );
+    assert_eq!(parsed.skipped, 0);
+}
+
+#[test]
+fn hosts_parser_ignores_abp_header_lines() {
+    let input = "! Title: compiled list\n[Adblock Plus]\n127.0.0.1 ads.example.com\n";
+    let parsed = parse(Format::Hosts, input);
+
+    assert_eq!(parsed.blocked, [Entry::Domain("ads.example.com".into())]);
+    assert_eq!(parsed.skipped, 0);
+}
+
+#[test]
+fn real_world_compiled_hosts_sample_under_abp_header() {
+    let input = fixture("adguard-hostlist-compiled.sample");
+    assert_eq!(detect(&input), Format::AdblockPlus);
+
+    let parsed = parse(Format::Auto, &input);
+
+    assert!(
+        parsed
+            .blocked
+            .contains(&Entry::Domain("analytics.163.com".into()))
+    );
+    assert!(parsed.blocked.len() >= 10, "got {}", parsed.blocked.len());
+    assert_eq!(parsed.skipped, 0);
+    assert!(parsed.allowed.is_empty());
+}
+
 // ------------------------------------------------------------- adlists ----
 
 #[test]
