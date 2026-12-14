@@ -1,0 +1,30 @@
+.git
+.github
+target
+dist
+bench
+packaging
+scripts
+docker-compose.yml
+Dockerfile
+.dockerignore
+PLAN.md
+RULES.md
+README.md
+ferrous.toml
+*.db
+*.db-wal
+*.db-shm
+
+ui/node_modules
+ui/src
+ui/index.html
+ui/request.html
+ui/package.json
+ui/package-lock.json
+ui/svelte.config.js
+ui/vite.config.js
+ui/.gitignore
+# ui/dist is intentionally NOT ignored: the runtime stage copies it with
+# `COPY ui/dist /usr/share/ferrous/ui`, and Docker applies .dockerignore to
+# that COPY too. Ignoring it here would break the image build.

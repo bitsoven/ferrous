@@ -2,3 +2,6 @@
 
 # Local config; the committed example is ferrous.example.toml
 /ferrous.toml
+
+# release script output
+/dist

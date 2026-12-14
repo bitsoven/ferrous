@@ -29,6 +29,7 @@ hickory-server = { version = "0.26.4", features = ["https-ring"] }
 
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "macros", "signal", "time", "sync", "io-util"] }
 serde = { version = "1.0.230", features = ["derive"] }
+serde-saphyr = "3.1"
 toml = "1.2"
 thiserror = "2.0.21"
 tracing = "0.1.44"

@@ -1,0 +1,56 @@
+http:
+  address: 0.0.0.0:3000
+users: []
+dns:
+  bind_hosts:
+    - 0.0.0.0
+  port: 53
+  upstream_dns:
+    - 9.9.9.10
+filters:
+  - enabled: true
+    url: https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+    name: AdGuard DNS filter
+    id: 1
+  - enabled: false
+    url: https://adaway.org/hosts.txt
+    name: AdAway Default Blocklist
+    id: 2
+whitelist_filters: []
+user_rules:
+  - '||ads.example.test^'
+  - '@@||allowed.example.test^'
+dhcp:
+  enabled: false
+filtering:
+  protection_enabled: true
+  filtering_enabled: true
+  blocking_mode: default
+  rewrites: []
+  safe_search:
+    enabled: false
+    bing: true
+    duckduckgo: true
+    ecosia: true
+    google: true
+    pixabay: true
+    yandex: true
+    youtube: true
+clients:
+  runtime_sources:
+    whois: true
+    arp: true
+  persistent:
+    - name: Laptop
+      ids:
+        - 192.0.2.20
+      tags: []
+      use_global_settings: true
+    - name: Phone
+      ids:
+        - "aa:bb:cc:dd:ee:ff"
+        - "192.0.2.21"
+      tags: []
+      use_global_settings: true
+rewrites: []
+schema_version: 33

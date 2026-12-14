@@ -173,6 +173,37 @@ cargo test -p ferrous-core --test real_lists -- --ignored --nocapture   # networ
 
 The criterion benchmarks measure the trie and the forwarding path against
 themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
+Measured resource use (dev machine + blank target tables) is in
+[docs/RESOURCES.md](docs/RESOURCES.md).
+
+## Migrate from Pi-hole or AdGuard Home
+
+Imports write into the same SQLite state database the API manages, so lists and
+clients show up in the UI immediately:
+
+```sh
+ferrous import --pihole /etc/pihole/gravity.db --state-db /var/lib/ferrous/state.db
+ferrous import --adguard /opt/AdGuardHome/AdGuardHome.yaml --state-db /var/lib/ferrous/state.db
+ferrous import --adlists /etc/pihole/adlists.list --state-db /var/lib/ferrous/state.db
+```
+
+Sources can be combined in one command. Re-running is safe: duplicate URLs and
+client IPs are counted as skipped. Imported clients get an empty list set, which
+means all enabled lists. Constructs Ferrous cannot represent yet (per-domain
+regex rules, groups, MAC-only client IDs, AdGuard `user_rules`) are reported as
+warnings instead of being dropped silently.
+
+## Deploy
+
+- **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
+  and data, and note that port 53 may be taken by `systemd-resolved`.
+- **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,
+  `StateDirectory=ferrous`).
+- **Release builds**: `scripts/release.sh` builds static musl binaries for
+  `x86_64`, `aarch64` (Pi 3/4/5, Zero 2 W 64-bit) and `armv7`; CI runs the same
+  targets on tag pushes (`.github/workflows/release.yml`). The dev Mac has no
+  musl toolchain, so those artifacts are produced by CI or a Linux host.
+- Details and install steps: [packaging/README.md](packaging/README.md).
 
 ## Deliberately absent
 

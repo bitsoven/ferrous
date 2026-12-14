@@ -1,0 +1,7 @@
+# Pi-hole adlists.list style fixture
+https://lists.example.test/alpha.txt
+
+https://lists.example.test/beta.txt
+https://lists.example.test/alpha.txt
+ftp://lists.example.test/not-http.txt
+   # indented comment

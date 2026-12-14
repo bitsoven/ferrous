@@ -1,0 +1,57 @@
+# Example deployment. Replace the image below with your own build or registry:
+#   docker build -t ferrous:local .   ->   image: ferrous:local
+# The ghcr.io tag is a placeholder unless/until CI publishes it.
+services:
+  ferrous:
+    image: ghcr.io/bitsoven/ferrous:latest # replace with your built/published image
+    container_name: ferrous
+    restart: unless-stopped
+    ports:
+      # The container listens on the unprivileged port 5353, so it needs no
+      # capabilities as a non-root user; map host 53 to it. Host port 53 may
+      # already be bound by systemd-resolved/dnsmasq — free it or change the
+      # host side (e.g. "5353:5353").
+      - "53:5353/udp"
+      - "53:5353/tcp"
+      # Admin UI + REST API
+      - "5301:5301/tcp"
+      # Embedded WireGuard DNS endpoint (optional; drop if [wireguard] is unused)
+      - "51820:51820/udp"
+    volumes:
+      # Create it first: cp ferrous.example.toml ferrous.toml
+      - ./ferrous.toml:/etc/ferrous/ferrous.toml:ro
+      - ferrous-data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  ferrous-data:
+
+# Example ./ferrous.toml for this container (paths under /data; the image ships
+# the UI at /usr/share/ferrous/ui; API on 0.0.0.0 requires api_token):
+#
+#   listen = ["0.0.0.0:5353"]   # published as host 53 by the mapping above
+#   upstream = ["1.1.1.1:53", "9.9.9.9:53"]
+#   default_lists = true
+#   state_db = "/data/state.db"
+#   query_log = "/data/queries.db"
+#   api_listen = "0.0.0.0:5301"
+#   api_token = "replace-with-a-long-random-token"
+#   ui_dir = "/usr/share/ferrous/ui"
+#
+#   [wireguard]
+#   listen = "0.0.0.0:51820"
+#   private_key = "<server private key>"
+#   dns_ip = "10.64.0.1"
+#   [[wireguard.peers]]
+#   public_key = "<phone public key>"
+#   tunnel_ip = "10.64.0.2"
+#   name = "Phone"
+#
+# To expose the admin UI only on host loopback, publish "127.0.0.1:5301:5301";
+# api_listen inside the container must still be 0.0.0.0:5301 and therefore
+# still needs api_token. ufw/firewalld must allow 51820/udp for WireGuard.
+# The container clock/timezone sets local midnight for Guardian quotas unless
+# /etc/localtime is mounted read-only from the host.

@@ -210,7 +210,11 @@ impl Store {
     }
 
     /// Records the outcome of one load/refresh attempt.
-    pub fn record_list_load(&self, id: i64, report: &crate::source::LoadOutcome) -> Result<()> {
+    pub(crate) fn record_list_load(
+        &self,
+        id: i64,
+        report: &crate::source::LoadOutcome,
+    ) -> Result<()> {
         self.execute(
             "UPDATE lists SET blocked_rules = ?2, allowed_rules = ?3, skipped = ?4, bad_regex = ?5, last_error = ?6, updated_unix = ?7 WHERE id = ?1",
             params![
