@@ -1,0 +1,4 @@
+/target
+
+# Local config; the committed example is ferrous.example.toml
+/ferrous.toml

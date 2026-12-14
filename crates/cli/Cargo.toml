@@ -1,0 +1,16 @@
+[package]
+name = "ferrous"
+description = "Ferrous command-line entry point"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ferrous"
+path = "src/main.rs"
+
+[dependencies]
+ferrous-core.workspace = true
+tokio.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

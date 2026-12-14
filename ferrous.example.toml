@@ -1,0 +1,9 @@
+# Copy to ferrous.toml and edit.
+#
+# Port 53 needs root or CAP_NET_BIND_SERVICE. 5300 is used here so the example
+# runs without privileges. Avoid 5353: macOS mDNS already owns it.
+listen = ["127.0.0.1:5300"]
+
+# Plain-DNS upstreams, tried in order. Use your own resolver addresses here if
+# you have them; these are public resolvers.
+upstream = ["1.1.1.1:53", "9.9.9.9:53"]
