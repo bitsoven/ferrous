@@ -137,6 +137,31 @@ function normalizeGuardian(d) {
   };
 }
 
+function normalizeWireGuardPeer(p) {
+  const created = p.createdUnix ?? p.created_unix;
+  return {
+    id: p.id,
+    name: p.name ?? '',
+    tunnelIp: p.tunnelIp ?? p.tunnel_ip ?? '',
+    publicKey: p.publicKey ?? p.public_key ?? '',
+    enabled: p.enabled === undefined ? true : Boolean(p.enabled),
+    keepaliveSecs: num(p.keepaliveSecs ?? p.keepalive_secs),
+    createdUnix: created === null || created === undefined ? 0 : num(created),
+    clientConfigured: Boolean(p.clientConfigured ?? p.client_configured),
+  };
+}
+
+function normalizeWireGuard(d) {
+  const w = asObject(d, 'wireguard');
+  return {
+    enabled: Boolean(w.enabled),
+    listen: w.listen ?? null,
+    dnsIp: w.dnsIp ?? w.dns_ip ?? null,
+    serverPublicKey: w.serverPublicKey ?? w.server_public_key ?? null,
+    peers: (Array.isArray(w.peers) ? w.peers : []).map(normalizeWireGuardPeer),
+  };
+}
+
 function normalizeTimeRequest(r) {
   const decided = r.decidedUnix ?? r.decided_unix;
   return {
@@ -305,6 +330,31 @@ export const api = {
 
   deleteQuota(id) {
     return request(`/quotas/${idOf(id)}`, { method: 'DELETE' });
+  },
+
+  async wireguard() {
+    return normalizeWireGuard(await request('/wireguard'));
+  },
+
+  async addWireGuardPeer(body) {
+    const d = (await request('/wireguard/peers', { method: 'POST', body })) || {};
+    const privateKey = d.privateKey ?? d.private_key ?? null;
+    const clientConfig = d.clientConfig ?? d.client_config ?? null;
+    return {
+      peer: d.peer && typeof d.peer === 'object' ? normalizeWireGuardPeer(d.peer) : null,
+      privateKey: privateKey === '' ? null : privateKey,
+      clientConfig: clientConfig === '' || clientConfig === undefined ? null : clientConfig,
+    };
+  },
+
+  updateWireGuardPeer(id, body) {
+    return request(`/wireguard/peers/${idOf(id)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeWireGuardPeer(d) : d,
+    );
+  },
+
+  deleteWireGuardPeer(id) {
+    return request(`/wireguard/peers/${idOf(id)}`, { method: 'DELETE' });
   },
 
   async timeRequests(status = 'pending') {

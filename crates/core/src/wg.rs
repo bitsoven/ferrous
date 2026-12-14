@@ -11,6 +11,7 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use etherparse::{NetSlice, PacketBuilder, SlicedPacket, TransportSlice};
 use tokio::net::UdpSocket;
+use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
 
 const MAX_DATAGRAM: usize = 65_536;
@@ -36,7 +37,23 @@ pub(crate) struct WgConfig {
     /// Virtual DNS address clients send queries to (e.g. 10.64.0.1).
     pub dns_ip: Ipv4Addr,
     pub private_key: [u8; 32],
-    pub peers: Vec<WgPeer>,
+}
+
+/// Public key for a private key (both raw 32-byte x25519 values).
+pub(crate) fn public_key(private: [u8; 32]) -> [u8; 32] {
+    PublicKey::from(&StaticSecret::from(private)).to_bytes()
+}
+
+/// WireGuard presentation form (standard base64 with padding).
+pub(crate) fn encode_key(key: [u8; 32]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key)
+}
+
+/// Fresh client key pair: (private, public).
+pub(crate) fn generate_keypair() -> Result<([u8; 32], [u8; 32]), String> {
+    let mut private = [0u8; 32];
+    getrandom::fill(&mut private).map_err(|err| format!("random key: {err}"))?;
+    Ok((private, public_key(private)))
 }
 
 /// Base64 (standard, with padding) or 64-char hex WireGuard key.
@@ -89,14 +106,13 @@ enum Decapped {
     TunnelV6,
 }
 
-fn build_peers(config: &WgConfig) -> Vec<Peer> {
-    config
-        .peers
+fn build_peers(private_key: [u8; 32], peers: &[WgPeer]) -> Vec<Peer> {
+    peers
         .iter()
         .enumerate()
         .map(|(idx, peer)| Peer {
             tun: Tunn::new(
-                StaticSecret::from(config.private_key),
+                StaticSecret::from(private_key),
                 PublicKey::from(peer.public_key),
                 None,
                 peer.keepalive_secs,
@@ -176,6 +192,7 @@ async fn send_to(socket: &UdpSocket, packet: &[u8], addr: SocketAddr) {
 pub(crate) async fn serve<F>(
     handler: Arc<dyn DnsResolver>,
     config: WgConfig,
+    mut peers_rx: watch::Receiver<Vec<WgPeer>>,
     shutdown: F,
 ) -> Result<(), String>
 where
@@ -184,12 +201,13 @@ where
     let socket = UdpSocket::bind(config.listen)
         .await
         .map_err(|e| format!("failed to bind {}: {e}", config.listen))?;
-    let mut peers = build_peers(&config);
+    let mut peers = build_peers(config.private_key, &peers_rx.borrow());
     let mut addrs: HashMap<SocketAddr, usize> = HashMap::new();
     let mut recv_buf = vec![0u8; MAX_DATAGRAM];
     let mut decap_buf = vec![0u8; MAX_DATAGRAM];
     let mut encap_buf = vec![0u8; MAX_DATAGRAM];
 
+    let mut peers_reloadable = true;
     let mut ticker = interval(TIMER_TICK);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     tokio::pin!(shutdown);
@@ -197,6 +215,16 @@ where
     loop {
         tokio::select! {
             _ = &mut shutdown => return Ok(()),
+            changed = peers_rx.changed(), if peers_reloadable => {
+                if changed.is_err() {
+                    // The registry is gone (shutdown in progress); stop watching.
+                    peers_reloadable = false;
+                } else {
+                    peers = build_peers(config.private_key, &peers_rx.borrow());
+                    addrs.clear();
+                    tracing::info!(peers = peers.len(), "wireguard peers reloaded");
+                }
+            }
             _ = ticker.tick() => {
                 for peer in &mut peers {
                     let Some(addr) = peer.addr else { continue };

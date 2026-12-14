@@ -52,13 +52,6 @@ where
         config.alert_webhook.clone(),
         config.alert_categories.clone(),
     )?);
-    let admin = listeners::start_api(
-        &config,
-        store,
-        filter.clone(),
-        Arc::clone(&cache),
-        Arc::clone(&guardian),
-    )?;
     let extra_roots = match &config.upstream_ca_cert {
         Some(path) => crate::tls::load_trust_roots(path)?,
         None => Vec::new(),
@@ -67,13 +60,21 @@ where
         upstreams: config.upstream.clone(),
         dot: DotClient::with_extra_roots(extra_roots),
         http: upstream_http_client(config.upstream_ca_cert.as_deref())?,
-        filter,
-        guardian,
+        filter: filter.clone(),
+        guardian: Arc::clone(&guardian),
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
     });
+    let wireguard = listeners::start_wireguard(&config, &store, Arc::clone(&forwarder))?;
+    let admin = listeners::start_api(
+        &config,
+        store,
+        filter.clone(),
+        Arc::clone(&cache),
+        Arc::clone(&guardian),
+        wireguard.as_ref().map(listeners::WireguardTask::registry),
+    )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
-    let wireguard = listeners::start_wireguard(&config, Arc::clone(&forwarder))?;
 
     listeners::register_listeners(&mut server, &config).await?;
     listeners::log_cache_ready(&cache);

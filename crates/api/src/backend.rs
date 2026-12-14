@@ -2,8 +2,9 @@ use async_trait::async_trait;
 
 use crate::{
     ApiError, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
-    NewList, NewQuota, NewTimeRequest, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView,
-    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UserView,
+    NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch,
+    QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
+    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -49,4 +50,15 @@ pub trait Backend: Send + Sync + 'static {
         current: String,
         new: String,
     ) -> Result<(), ApiError>;
+    async fn wireguard(&self) -> Result<WireguardView, ApiError>;
+    async fn add_wireguard_peer(
+        &self,
+        new: NewWireguardPeer,
+    ) -> Result<WireguardPeerCreated, ApiError>;
+    async fn patch_wireguard_peer(
+        &self,
+        id: i64,
+        patch: WireguardPeerPatch,
+    ) -> Result<WireguardPeerView, ApiError>;
+    async fn delete_wireguard_peer(&self, id: i64) -> Result<(), ApiError>;
 }

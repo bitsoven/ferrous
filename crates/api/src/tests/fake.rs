@@ -8,12 +8,14 @@ use async_trait::async_trait;
 pub(crate) mod auth;
 mod guardian;
 mod query;
+mod wireguard;
 
 use crate::{
     ApiError, Backend, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView,
-    NewClient, NewList, NewQuota, NewTimeRequest, QueryLogPage, QueryLogQuery, QuotaPatch,
-    QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
-    UserView,
+    NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery,
+    QuotaPatch, QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    TimeRequestView, UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
+    WireguardView,
 };
 
 #[derive(Clone)]
@@ -22,6 +24,7 @@ pub(crate) struct FakeState {
     clients: Vec<ClientView>,
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
+    wireguard: WireguardView,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -53,6 +56,7 @@ impl FakeBackend {
                     seed_time_request(2, "approved", Some(1_700_000_500)),
                     seed_time_request(3, "pending", None),
                 ],
+                wireguard: wireguard::seed(),
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -68,6 +72,10 @@ impl FakeBackend {
 
     pub(crate) fn snapshot(&self) -> FakeState {
         self.lock().clone()
+    }
+
+    pub(crate) fn set_wireguard_enabled(&self, enabled: bool) {
+        self.lock().wireguard.enabled = enabled;
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
@@ -359,5 +367,28 @@ impl Backend for FakeBackend {
         new: String,
     ) -> Result<(), ApiError> {
         auth::change_password(self, user_id, current, new)
+    }
+
+    async fn wireguard(&self) -> Result<WireguardView, ApiError> {
+        wireguard::get(self)
+    }
+
+    async fn add_wireguard_peer(
+        &self,
+        new: NewWireguardPeer,
+    ) -> Result<WireguardPeerCreated, ApiError> {
+        wireguard::add_peer(self, new)
+    }
+
+    async fn patch_wireguard_peer(
+        &self,
+        id: i64,
+        patch: WireguardPeerPatch,
+    ) -> Result<WireguardPeerView, ApiError> {
+        wireguard::patch_peer(self, id, patch)
+    }
+
+    async fn delete_wireguard_peer(&self, id: i64) -> Result<(), ApiError> {
+        wireguard::delete_peer(self, id)
     }
 }

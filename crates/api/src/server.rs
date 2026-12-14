@@ -6,7 +6,7 @@ use axum::{
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::{Backend, auth::require_auth, guardian, handlers, session};
+use crate::{Backend, auth::require_auth, guardian, handlers, session, wireguard};
 
 /// HTTP API configuration.
 // No `Debug` derive: `token` is a secret and must not be formatted into logs.
@@ -95,6 +95,12 @@ fn api_routes() -> Router<AppState> {
             post(guardian::deny_time_request),
         )
         .route("/api/auth/password", post(session::change_password))
+        .route("/api/wireguard", get(wireguard::get_wireguard))
+        .route("/api/wireguard/peers", post(wireguard::add_peer))
+        .route(
+            "/api/wireguard/peers/{id}",
+            patch(wireguard::patch_peer).delete(wireguard::delete_peer),
+        )
 }
 
 /// Binds `listen`, serves the router, and shuts down gracefully when `shutdown` resolves.

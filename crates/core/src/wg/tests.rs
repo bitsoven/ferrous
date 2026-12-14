@@ -6,7 +6,7 @@ use std::time::Instant;
 use hickory_proto::op::{Message, MessageType, OpCode, Query};
 use hickory_proto::rr::rdata::A;
 use hickory_proto::rr::{Name, RData, Record, RecordType};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::timeout;
 
 const SERVER_KEY: [u8; 32] = [7u8; 32];
@@ -61,6 +61,7 @@ impl DnsResolver for FakeResolver {
 struct TestServer {
     addr: SocketAddr,
     handler: Arc<FakeResolver>,
+    _peers: watch::Sender<Vec<WgPeer>>,
     shutdown: Option<oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<Result<(), String>>,
 }
@@ -72,20 +73,21 @@ async fn start_server(peer_public: [u8; 32]) -> TestServer {
         listen: addr,
         dns_ip: DNS_IP,
         private_key: SERVER_KEY,
-        peers: vec![WgPeer {
-            public_key: peer_public,
-            tunnel_ip: CLIENT_TUNNEL_IP,
-            keepalive_secs: Some(25),
-        }],
     };
+    let (peers_tx, peers_rx) = watch::channel(vec![WgPeer {
+        public_key: peer_public,
+        tunnel_ip: CLIENT_TUNNEL_IP,
+        keepalive_secs: Some(25),
+    }]);
     let (shutdown, rx) = oneshot::channel::<()>();
     let resolver: Arc<dyn DnsResolver> = handler.clone();
-    let task = tokio::spawn(serve(resolver, config, async move {
+    let task = tokio::spawn(serve(resolver, config, peers_rx, async move {
         let _ = rx.await;
     }));
     TestServer {
         addr,
         handler,
+        _peers: peers_tx,
         shutdown: Some(shutdown),
         task,
     }

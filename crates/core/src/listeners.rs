@@ -19,6 +19,8 @@ use crate::server::Forwarder;
 use crate::state::Store;
 use crate::wg::{self, DnsResolver, WgConfig, WgPeer};
 use crate::wg_bridge::SharedForwarder;
+use crate::wg_registry::{PeerRegistry, WireguardInfo};
+use crate::wg_store::SeedPeer;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
 /// contract. Without it a half-open client holds a task forever.
@@ -179,6 +181,7 @@ pub(crate) fn start_api(
     filter: Filter,
     cache: Arc<Mutex<Cache>>,
     guardian: Arc<Guardian>,
+    wireguard: Option<Arc<PeerRegistry>>,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -205,13 +208,16 @@ pub(crate) fn start_api(
     }
 
     let backend: Arc<dyn ferrous_api::Backend> = Arc::new(crate::backend::ApiBackend::new(
-        store,
-        filter,
-        cache,
-        config.query_log.as_deref(),
-        guardian,
-        config.alert_categories.clone(),
-        config.alert_webhook.is_some(),
+        crate::backend::ApiBackendDeps {
+            store,
+            filter,
+            cache,
+            log_path: config.query_log.clone(),
+            guardian,
+            alert_categories: config.alert_categories.clone(),
+            alert_webhook_configured: config.alert_webhook.is_some(),
+            wireguard,
+        },
     )?);
     let api_config = ferrous_api::ApiConfig {
         token: config.api_token.clone(),
@@ -244,18 +250,65 @@ pub(crate) async fn stop_api(api: Option<AdminApi>) {
 
 /// A running WireGuard endpoint, stopped through its oneshot.
 pub(crate) struct WireguardTask {
+    registry: Arc<PeerRegistry>,
     shutdown: tokio::sync::oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
+}
+
+impl WireguardTask {
+    pub(crate) fn registry(&self) -> Arc<PeerRegistry> {
+        Arc::clone(&self.registry)
+    }
 }
 
 /// Starts the embedded WireGuard DNS endpoint when configured (Phase 5).
 pub(crate) fn start_wireguard(
     config: &Config,
+    store: &Arc<Store>,
     forwarder: Arc<Forwarder>,
 ) -> Result<Option<WireguardTask>> {
     let Some(wg) = &config.wireguard else {
         return Ok(None);
     };
+
+    // Config peers only seed an empty table; afterwards the UI/API owns them.
+    let seeds: Vec<SeedPeer> = wg
+        .peers
+        .iter()
+        .map(|peer| SeedPeer {
+            name: peer
+                .name
+                .clone()
+                .unwrap_or_else(|| peer.tunnel_ip.to_string()),
+            tunnel_ip: peer.tunnel_ip,
+            public_key: peer.public_key.clone(),
+            keepalive_secs: peer.keepalive_secs,
+        })
+        .collect();
+    let seeded = store.seed_wireguard_peers(&seeds)?;
+    if seeded > 0 {
+        info!(seeded, "seeded wireguard peers from config");
+    }
+
+    let private_key = wg::parse_key(&wg.private_key).map_err(Error::Config)?;
+    let info = WireguardInfo {
+        listen: wg.listen,
+        dns_ip: wg.dns_ip,
+        server_public_key: wg::encode_key(wg::public_key(private_key)),
+    };
+    let initial: Vec<WgPeer> = store
+        .wireguard_peers()?
+        .into_iter()
+        .filter(|peer| peer.enabled)
+        .filter_map(|peer| {
+            Some(WgPeer {
+                public_key: wg::parse_key(&peer.public_key).ok()?,
+                tunnel_ip: peer.tunnel_ip,
+                keepalive_secs: peer.keepalive_secs,
+            })
+        })
+        .collect();
+    let (registry, peers_rx) = PeerRegistry::new(Arc::clone(store), info, initial);
 
     // shortcut: probe the UDP port, then let the task rebind it. Catches an
     // occupied port at startup; the tiny race is logged by the task.
@@ -264,26 +317,15 @@ pub(crate) fn start_wireguard(
         source,
     })?;
 
-    let private_key = wg::parse_key(&wg.private_key).map_err(Error::Config)?;
-    let mut peers = Vec::with_capacity(wg.peers.len());
-    for peer in &wg.peers {
-        peers.push(WgPeer {
-            public_key: wg::parse_key(&peer.public_key).map_err(Error::Config)?,
-            tunnel_ip: peer.tunnel_ip,
-            keepalive_secs: peer.keepalive_secs,
-        });
-    }
-
     let wg_config = WgConfig {
         listen: wg.listen,
         dns_ip: wg.dns_ip,
         private_key,
-        peers,
     };
     let handler: Arc<dyn DnsResolver> = forwarder;
     let (shutdown, wait) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
-        let result = wg::serve(handler, wg_config, async {
+        let result = wg::serve(handler, wg_config, peers_rx, async {
             let _ = wait.await;
         })
         .await;
@@ -295,10 +337,14 @@ pub(crate) fn start_wireguard(
     info!(
         listen = %wg.listen,
         dns_ip = %wg.dns_ip,
-        peers = wg.peers.len(),
+        peers = store.wireguard_peers()?.len(),
         "wireguard DNS endpoint listening"
     );
-    Ok(Some(WireguardTask { shutdown, task }))
+    Ok(Some(WireguardTask {
+        registry,
+        shutdown,
+        task,
+    }))
 }
 
 pub(crate) async fn stop_wireguard(task: Option<WireguardTask>) {

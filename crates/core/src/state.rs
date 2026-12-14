@@ -99,6 +99,7 @@ impl Store {
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
+        crate::wg_store::migrate(&conn).map_err(sql_error)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

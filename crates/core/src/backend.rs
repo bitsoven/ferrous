@@ -19,11 +19,13 @@ use crate::lists;
 use crate::logquery::{LogFilter, LogReader, Stats};
 use crate::source;
 use crate::state::Store;
+use crate::wg_registry::PeerRegistry;
 use views::{api, client_view, count_item, day_stat, list_view};
 
 mod auth;
 mod guardian;
 mod views;
+mod wireguard;
 
 const DEFAULT_INTERVAL_HOURS: u64 = 24;
 const DEFAULT_LIST_CATEGORY: &str = "ads";
@@ -42,28 +44,34 @@ pub(crate) struct ApiBackend {
     pub(super) guardian: Arc<Guardian>,
     pub(super) alert_categories: Vec<String>,
     pub(super) alert_webhook_configured: bool,
+    pub(super) wireguard: Option<Arc<PeerRegistry>>,
     pub(super) started: Instant,
 }
 
+/// Everything the API backend needs, bundled to keep `new` readable.
+pub(crate) struct ApiBackendDeps {
+    pub store: Arc<Store>,
+    pub filter: Filter,
+    pub cache: Arc<Mutex<Cache>>,
+    pub log_path: Option<std::path::PathBuf>,
+    pub guardian: Arc<Guardian>,
+    pub alert_categories: Vec<String>,
+    pub alert_webhook_configured: bool,
+    pub wireguard: Option<Arc<PeerRegistry>>,
+}
+
 impl ApiBackend {
-    pub(crate) fn new(
-        store: Arc<Store>,
-        filter: Filter,
-        cache: Arc<Mutex<Cache>>,
-        log_path: Option<&std::path::Path>,
-        guardian: Arc<Guardian>,
-        alert_categories: Vec<String>,
-        alert_webhook_configured: bool,
-    ) -> Result<Self, Error> {
+    pub(crate) fn new(deps: ApiBackendDeps) -> Result<Self, Error> {
         Ok(Self {
-            store,
-            filter,
-            cache,
-            log: log_path.map(LogReader::new),
+            store: deps.store,
+            filter: deps.filter,
+            cache: deps.cache,
+            log: deps.log_path.as_deref().map(LogReader::new),
             http: source::http_client()?,
-            guardian,
-            alert_categories,
-            alert_webhook_configured,
+            guardian: deps.guardian,
+            alert_categories: deps.alert_categories,
+            alert_webhook_configured: deps.alert_webhook_configured,
+            wireguard: deps.wireguard,
             started: Instant::now(),
         })
     }
@@ -393,6 +401,29 @@ impl Backend for ApiBackend {
         new: String,
     ) -> Result<(), ApiError> {
         self.change_password_api(user_id, current, new).await
+    }
+
+    async fn wireguard(&self) -> Result<ferrous_api::WireguardView, ApiError> {
+        self.wireguard_api().await
+    }
+
+    async fn add_wireguard_peer(
+        &self,
+        new: ferrous_api::NewWireguardPeer,
+    ) -> Result<ferrous_api::WireguardPeerCreated, ApiError> {
+        self.add_wireguard_peer_api(new).await
+    }
+
+    async fn patch_wireguard_peer(
+        &self,
+        id: i64,
+        patch: ferrous_api::WireguardPeerPatch,
+    ) -> Result<ferrous_api::WireguardPeerView, ApiError> {
+        self.patch_wireguard_peer_api(id, patch).await
+    }
+
+    async fn delete_wireguard_peer(&self, id: i64) -> Result<(), ApiError> {
+        self.delete_wireguard_peer_api(id).await
     }
 }
 

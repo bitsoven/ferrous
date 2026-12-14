@@ -80,6 +80,8 @@ cache_capacity = 10000
 # listen = "0.0.0.0:51820"
 # private_key = "<server private key>"
 # dns_ip = "10.64.0.1"
+# Peers are managed in the WireGuard tab after the endpoint is enabled; entries
+# below only seed an EMPTY peer table (the UI/API owns them afterwards).
 # [[wireguard.peers]]
 # public_key = "<phone public key>"
 # tunnel_ip = "10.64.0.2"

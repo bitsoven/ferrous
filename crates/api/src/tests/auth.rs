@@ -132,6 +132,18 @@ async fn every_api_route_requires_token() {
         (Method::GET, "/api/time-requests", None),
         (Method::POST, "/api/time-requests/1/approve", None),
         (Method::POST, "/api/time-requests/1/deny", None),
+        (Method::GET, "/api/wireguard", None),
+        (
+            Method::POST,
+            "/api/wireguard/peers",
+            Some(json!({ "tunnelIp": "10.64.0.2" })),
+        ),
+        (
+            Method::PATCH,
+            "/api/wireguard/peers/1",
+            Some(json!({ "enabled": false })),
+        ),
+        (Method::DELETE, "/api/wireguard/peers/1", None),
     ];
     for (method, uri, body) in cases {
         let (status, response) = send(&app, build_request(method, uri, body, None)).await;
