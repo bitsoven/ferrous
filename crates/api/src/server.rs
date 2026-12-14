@@ -6,7 +6,7 @@ use axum::{
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::{Backend, auth::require_auth, handlers};
+use crate::{Backend, auth::require_auth, guardian, handlers};
 
 /// HTTP API configuration.
 // No `Debug` derive: `token` is a secret and must not be formatted into logs.
@@ -30,9 +30,14 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
         backend,
         token: config.token,
     };
-    let api = api_routes()
+    let protected = api_routes()
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
+        .with_state(state.clone());
+    // Public endpoints stay outside the bearer-auth layer.
+    let public = Router::new()
+        .route("/api/time-requests", post(guardian::create_time_request))
         .with_state(state);
+    let api = protected.merge(public);
     let app = match config.ui_dir {
         Some(dir) => {
             api.fallback_service(ServeDir::new(dir).append_index_html_on_directories(true))
@@ -64,6 +69,24 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/querylog", get(handlers::get_querylog))
         .route("/api/stats", get(handlers::get_stats))
+        .route(
+            "/api/guardian",
+            get(guardian::get_guardian).patch(guardian::patch_guardian),
+        )
+        .route("/api/clients/{id}/quotas", post(guardian::add_quota))
+        .route(
+            "/api/quotas/{id}",
+            patch(guardian::patch_quota).delete(guardian::delete_quota),
+        )
+        .route("/api/time-requests", get(guardian::get_time_requests))
+        .route(
+            "/api/time-requests/{id}/approve",
+            post(guardian::approve_time_request),
+        )
+        .route(
+            "/api/time-requests/{id}/deny",
+            post(guardian::deny_time_request),
+        )
 }
 
 /// Binds `listen`, serves the router, and shuts down gracefully when `shutdown` resolves.
@@ -75,7 +98,10 @@ pub async fn serve(
 ) -> io::Result<()> {
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!(address = %listen, "API server listening");
-    axum::serve(listener, router(backend, config))
-        .with_graceful_shutdown(shutdown)
-        .await
+    axum::serve(
+        listener,
+        router(backend, config).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
 }

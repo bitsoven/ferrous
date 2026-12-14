@@ -55,6 +55,31 @@ async fn serve_responds_and_shuts_down_gracefully() {
         );
     }
 
+    {
+        let body = r#"{"category":"gaming","minutes":30}"#;
+        let request = format!(
+            "POST /api/time-requests HTTP/1.1\r\nHost: localhost\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = connect(port).await;
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("request writes");
+        let mut response = String::new();
+        stream
+            .read_to_string(&mut response)
+            .await
+            .expect("response reads");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(
+            response.contains("\"clientIp\":\"127.0.0.1\""),
+            "{response}"
+        );
+    }
+
     shutdown_tx.send(()).expect("shutdown sends");
     let joined = server.await.expect("server task joins");
     assert!(joined.is_ok(), "serve returned an error: {joined:?}");

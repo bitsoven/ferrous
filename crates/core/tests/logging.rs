@@ -48,6 +48,8 @@ async fn blocked_and_forwarded_queries_are_logged() {
             url: list,
             interval_hours: 1,
             format: "auto".to_string(),
+            category: "ads".to_string(),
+            action: "block".to_string(),
         });
     })
     .await;

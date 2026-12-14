@@ -4,39 +4,32 @@
 //! against Pi-hole and AdGuard Home.
 
 use std::future::Future;
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use ferrous_blocklist::Verdict;
 use hickory_server::Server;
 use hickory_server::net::runtime::Time;
-use hickory_server::proto::op::{
-    Header, HeaderCounts, LowerQuery, Message, MessageType, Metadata, ResponseCode,
-};
-use hickory_server::proto::rr::rdata::{A, AAAA};
-use hickory_server::proto::rr::{DNSClass, RData, Record, RecordType};
+use hickory_server::proto::op::{Message, ResponseCode};
+use hickory_server::proto::rr::{DNSClass, RecordType};
 use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseInfo};
-use hickory_server::zone_handler::MessageResponseBuilder;
-use tracing::{error, warn};
+use tracing::warn;
 
 use crate::cache::{Cache, Key};
 use crate::config::Config;
 use crate::endpoint::Upstream;
 use crate::error::{Error, Result};
-use crate::filter::Filter;
+use crate::filter::{Filter, Outcome};
+use crate::guardian::Guardian;
 use crate::listeners;
 use crate::lists;
 use crate::querylog::{Entry as LogEntry, QueryLog};
+use crate::reply::{reply, send_blocked, send_relayed};
 use crate::state::Store;
 use crate::upstream;
 use crate::upstream_https;
 use crate::upstream_tls::DotClient;
-
-/// TTL on synthesized block answers, matching Pi-hole's blocked TTL.
-const BLOCKED_TTL: u32 = 2;
 
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
 /// signal handling so the same entry point serves both the binary and tests.
@@ -48,7 +41,23 @@ where
     let filter = lists::start(&config, Arc::clone(&store)).await?;
     let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
     let query_log = listeners::start_query_log(&config)?;
-    let admin = listeners::start_api(&config, store, filter.clone(), Arc::clone(&cache))?;
+    let guardian = Arc::new(Guardian::new(
+        Arc::clone(&store),
+        config
+            .query_log
+            .clone()
+            .map(crate::logquery::LogReader::new),
+        crate::source::http_client()?,
+        config.alert_webhook.clone(),
+        config.alert_categories.clone(),
+    )?);
+    let admin = listeners::start_api(
+        &config,
+        store,
+        filter.clone(),
+        Arc::clone(&cache),
+        Arc::clone(&guardian),
+    )?;
     let extra_roots = match &config.upstream_ca_cert {
         Some(path) => crate::tls::load_trust_roots(path)?,
         None => Vec::new(),
@@ -58,6 +67,7 @@ where
         dot: DotClient::with_extra_roots(extra_roots),
         http: upstream_http_client(config.upstream_ca_cert.as_deref())?,
         filter,
+        guardian,
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
     };
@@ -95,8 +105,35 @@ pub(crate) struct Forwarder {
     dot: DotClient,
     http: reqwest::Client,
     filter: Filter,
+    guardian: Arc<Guardian>,
     cache: Arc<Mutex<Cache>>,
     query_log: Option<Arc<QueryLog>>,
+}
+
+/// What the query log records about a decision.
+#[derive(Debug, Default)]
+struct LogFields {
+    blocked: bool,
+    category: Option<String>,
+    reason: Option<String>,
+}
+
+impl LogFields {
+    fn forwarded(category: Option<String>) -> Self {
+        Self {
+            blocked: false,
+            category,
+            reason: None,
+        }
+    }
+
+    fn blocked(reason: String, category: Option<String>) -> Self {
+        Self {
+            blocked: true,
+            category,
+            reason: Some(reason),
+        }
+    }
 }
 
 /// One question's cache key and identity, when the request has exactly one IN
@@ -181,7 +218,7 @@ impl RequestHandler for Forwarder {
     ) -> ResponseInfo {
         let started = Instant::now();
         let meta = query_meta(request);
-        let (info, blocked) = self
+        let (info, fields) = self
             .answer(request, &mut response_handle, meta.as_ref())
             .await;
 
@@ -192,8 +229,10 @@ impl RequestHandler for Forwarder {
                 name: meta.name.clone(),
                 qtype: u16::from(meta.qtype),
                 rcode: u16::from(info.response_code),
-                blocked,
+                blocked: fields.blocked,
                 latency_us: started.elapsed().as_micros() as u64,
+                category: fields.category,
+                reason: fields.reason,
             });
         }
         info
@@ -201,25 +240,78 @@ impl RequestHandler for Forwarder {
 }
 
 impl Forwarder {
-    /// Filter, then cache, then upstream. Block decisions deliberately precede
-    /// the cache so a changed list takes effect immediately.
+    /// Pause, then lists, then quota, then cache/upstream. Every block decision
+    /// deliberately precedes the cache so a changed policy applies immediately.
     async fn answer<R: ResponseHandler>(
         &self,
         request: &Request,
         response_handle: &mut R,
         meta: Option<&QueryMeta>,
-    ) -> (ResponseInfo, bool) {
-        if let Some(meta) = meta
-            && self.filter.classify(request.src().ip(), &meta.name) == Verdict::Blocked
-        {
-            return (send_blocked(request, response_handle).await, true);
+    ) -> (ResponseInfo, LogFields) {
+        let client = request.src().ip();
+
+        // "Block everything" cuts even allowlisted names.
+        if let Some(reason) = self.guardian.pause_reason(client) {
+            return (
+                send_blocked(request, response_handle).await,
+                LogFields::blocked(reason.to_string(), None),
+            );
         }
 
+        let Some(meta) = meta else {
+            return (
+                self.forward(request, response_handle, None).await,
+                LogFields::default(),
+            );
+        };
+
+        match self.filter.evaluate(client, &meta.name) {
+            Outcome::Allowed | Outcome::Unlisted => (
+                self.forward(request, response_handle, Some(meta)).await,
+                LogFields::default(),
+            ),
+            Outcome::Blocked { category } => {
+                if let Some(alert) =
+                    self.guardian
+                        .record_attempt(client, &meta.name, category.as_deref())
+                {
+                    self.guardian.spawn_alert(alert);
+                }
+                let reason = format!("list:{}", category.as_deref().unwrap_or("blocked"));
+                (
+                    send_blocked(request, response_handle).await,
+                    LogFields::blocked(reason, category),
+                )
+            }
+            Outcome::Tracked { category } => {
+                if let Some(reason) = self.guardian.quota_block(client, &category, unix_now()) {
+                    (
+                        send_blocked(request, response_handle).await,
+                        LogFields::blocked(reason, Some(category)),
+                    )
+                } else {
+                    (
+                        self.forward(request, response_handle, Some(meta)).await,
+                        LogFields::forwarded(Some(category)),
+                    )
+                }
+            }
+        }
+    }
+
+    /// Cache lookup, then upstream. Used for allowed, tracked-under-quota and
+    /// policy-free queries alike.
+    async fn forward<R: ResponseHandler>(
+        &self,
+        request: &Request,
+        response_handle: &mut R,
+        meta: Option<&QueryMeta>,
+    ) -> ResponseInfo {
         if let Some(meta) = meta
             && let Some(mut cached) = self.cache_lookup(&meta.key)
         {
             cached.metadata.id = request.metadata.id;
-            return (send_relayed(request, cached, response_handle).await, false);
+            return send_relayed(request, cached, response_handle).await;
         }
 
         match self.resolve(request).await {
@@ -227,14 +319,11 @@ impl Forwarder {
                 if let Some(meta) = meta {
                     self.cache_store(&meta.key, &message);
                 }
-                (send_relayed(request, message, response_handle).await, false)
+                send_relayed(request, message, response_handle).await
             }
             Err(err) => {
                 warn!(src = %request.src(), error = %err, "forwarding failed, answering servfail");
-                (
-                    reply(request, ResponseCode::ServFail, response_handle).await,
-                    false,
-                )
+                reply(request, ResponseCode::ServFail, response_handle).await
             }
         }
     }
@@ -254,124 +343,4 @@ impl Forwarder {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = cache.insert(key.clone(), message, Instant::now());
     }
-}
-
-async fn send_relayed<R: ResponseHandler>(
-    request: &Request,
-    message: Message,
-    response_handle: &mut R,
-) -> ResponseInfo {
-    let Message {
-        mut metadata,
-        answers,
-        authorities,
-        additionals,
-        edns,
-        ..
-    } = message;
-
-    // What we relay is a response, whatever the upstream put in its header.
-    metadata.message_type = MessageType::Response;
-
-    // Relay the upstream's EDNS (extended DNS errors, cookies, ...) but never
-    // advertise a payload larger than the client asked for.
-    let mut edns = edns.or_else(|| request.edns.clone());
-    if let (Some(edns), Some(client_edns)) = (edns.as_mut(), request.edns.as_ref()) {
-        edns.set_max_payload(client_edns.max_payload());
-    }
-
-    let response = MessageResponseBuilder::new(&request.queries, edns.as_ref()).build(
-        metadata,
-        &answers,
-        &authorities,
-        &[] as &[Record],
-        &additionals,
-    );
-
-    match response_handle.send_response(response).await {
-        Ok(info) => info,
-        Err(err) => {
-            error!(error = %err, "failed to send response");
-            serv_failed(request)
-        }
-    }
-}
-
-/// Answers a blocked query: `0.0.0.0` for A, `::` for AAAA, empty NOERROR for
-/// every other type, the same shape Pi-hole's NULL blocking mode returns.
-async fn send_blocked<R: ResponseHandler>(
-    request: &Request,
-    response_handle: &mut R,
-) -> ResponseInfo {
-    let Some(query) = request.queries.queries().first() else {
-        return serv_failed(request);
-    };
-    let answers = block_answers(query);
-
-    let mut metadata = Metadata::response_from_request(&request.metadata);
-    metadata.recursion_available = true;
-    metadata.authoritative = true;
-    metadata.response_code = ResponseCode::NoError;
-
-    let empty: &[Record] = &[];
-    let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref())
-        .build(metadata, &answers, empty, empty, empty);
-
-    match response_handle.send_response(response).await {
-        Ok(info) => info,
-        Err(err) => {
-            error!(error = %err, "failed to send blocked response");
-            serv_failed(request)
-        }
-    }
-}
-
-fn block_answers(query: &LowerQuery) -> Vec<Record> {
-    let name = query.original().name().clone();
-    match query.query_type() {
-        RecordType::A => vec![Record::from_rdata(
-            name,
-            BLOCKED_TTL,
-            RData::A(A(Ipv4Addr::UNSPECIFIED)),
-        )],
-        RecordType::AAAA => vec![Record::from_rdata(
-            name,
-            BLOCKED_TTL,
-            RData::AAAA(AAAA(Ipv6Addr::UNSPECIFIED)),
-        )],
-        _ => Vec::new(),
-    }
-}
-
-async fn reply<R: ResponseHandler>(
-    request: &Request,
-    code: ResponseCode,
-    response_handle: &mut R,
-) -> ResponseInfo {
-    let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref())
-        .error_msg(&request.metadata, code);
-
-    match response_handle.send_response(response).await {
-        Ok(info) => info,
-        Err(err) => {
-            error!(error = %err, "failed to send error response");
-            serv_failed(request)
-        }
-    }
-}
-
-/// A header-only SERVFAIL, used when the response channel itself is broken and
-/// there is nobody left to answer.
-fn serv_failed(request: &Request) -> ResponseInfo {
-    let mut metadata = Metadata::new(
-        request.metadata.id,
-        MessageType::Response,
-        request.metadata.op_code,
-    );
-    metadata.response_code = ResponseCode::ServFail;
-
-    ResponseInfo::from(Header {
-        metadata,
-        counts: HeaderCounts::default(),
-    })
 }

@@ -19,6 +19,8 @@ async fn querylog_returns_page_with_defaults() {
             "rcode": 3,
             "blocked": true,
             "latencyUs": 120,
+            "category": "ads",
+            "reason": "blocklist",
         })
     );
     let last = backend.snapshot().last_query_log.expect("query recorded");

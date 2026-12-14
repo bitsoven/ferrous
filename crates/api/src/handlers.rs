@@ -24,7 +24,7 @@ const DEFAULT_DAYS: u32 = 7;
 const MIN_DAYS: u32 = 1;
 const MAX_DAYS: u32 = 365;
 
-fn invalid(rejection: impl Display) -> ApiError {
+pub(crate) fn invalid(rejection: impl Display) -> ApiError {
     ApiError::Invalid(rejection.to_string())
 }
 

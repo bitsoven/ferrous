@@ -13,6 +13,7 @@ use crate::cache::Cache;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::filter::Filter;
+use crate::guardian::Guardian;
 use crate::querylog::QueryLog;
 use crate::server::Forwarder;
 use crate::state::Store;
@@ -172,6 +173,7 @@ pub(crate) fn start_api(
     store: Arc<Store>,
     filter: Filter,
     cache: Arc<Mutex<Cache>>,
+    guardian: Arc<Guardian>,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -188,6 +190,9 @@ pub(crate) fn start_api(
         filter,
         cache,
         config.query_log.as_deref(),
+        guardian,
+        config.alert_categories.clone(),
+        config.alert_webhook.is_some(),
     )?);
     let api_config = ferrous_api::ApiConfig {
         token: config.api_token.clone(),

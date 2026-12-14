@@ -11,7 +11,7 @@ use tracing::{info, warn};
 
 use crate::config::{Config, DEFAULT_INTERVAL_HOURS};
 use crate::error::{Error, Result};
-use crate::filter::{Filter, FilterState};
+use crate::filter::{Filter, FilterState, ListAction, ListMatcher};
 use crate::source::{self, LoadOutcome};
 use crate::state::{ListRow, SeedList, Store};
 
@@ -41,6 +41,8 @@ fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
                 url: list.url.to_string(),
                 format: "auto".to_string(),
                 interval_hours: DEFAULT_INTERVAL_HOURS,
+                category: "ads".to_string(),
+                action: "block".to_string(),
             });
         }
     }
@@ -49,6 +51,8 @@ fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
             url: list.url.clone(),
             format: list.format.clone(),
             interval_hours: list.interval_hours,
+            category: list.category.clone(),
+            action: list.action.clone(),
         });
     }
     if let Some(path) = &config.adlists_file {
@@ -58,6 +62,8 @@ fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
                 url,
                 format: "auto".to_string(),
                 interval_hours: DEFAULT_INTERVAL_HOURS,
+                category: "ads".to_string(),
+                action: "block".to_string(),
             });
         }
     }
@@ -65,6 +71,20 @@ fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
     let mut seen = HashSet::new();
     seeds.retain(|seed| seen.insert(seed.url.clone()));
     Ok(seeds)
+}
+
+fn matcher(row: &ListRow, engine: ferrous_blocklist::Engine) -> ListMatcher {
+    let action = if row.action == "track" {
+        ListAction::Track
+    } else {
+        ListAction::Block
+    };
+    ListMatcher {
+        id: row.id,
+        category: row.category.clone(),
+        action,
+        engine,
+    }
 }
 
 async fn load_all(client: &reqwest::Client, store: &Store, filter: &Filter, allowlist: &[String]) {
@@ -93,7 +113,7 @@ async fn load_all(client: &reqwest::Client, store: &Store, filter: &Filter, allo
         match joined {
             Ok((row, Ok((engine, outcome)))) => {
                 record(store, &row, &outcome);
-                state.set_list(row.id, engine);
+                state.set_list(matcher(&row, engine));
             }
             Ok((row, Err(err))) => {
                 let outcome = LoadOutcome {
@@ -119,7 +139,7 @@ async fn refresh_row(
     match source::load(client, &row.url, &row.format).await {
         Ok((engine, outcome)) => {
             record(store, row, &outcome);
-            filter.with_mut(|state| state.set_list(row.id, engine));
+            filter.with_mut(|state| state.set_list(matcher(row, engine)));
             outcome
         }
         Err(err) => {
@@ -205,7 +225,7 @@ pub async fn install_list(
             Error::ListFetch(err)
         })?;
     record(store, &row, &outcome);
-    filter.with_mut(|state| state.set_list(row.id, engine));
+    filter.with_mut(|state| state.set_list(matcher(&row, engine)));
     Ok(())
 }
 
@@ -218,6 +238,19 @@ pub fn uninstall_list(filter: &Filter, id: i64) {
 pub fn sync_clients(store: &Store, filter: &Filter) -> Result<()> {
     let clients = store.client_scopes()?;
     filter.with_mut(|state| state.set_clients(clients));
+    Ok(())
+}
+
+/// Applies a list's current category/action to its installed matcher without
+/// re-fetching the list (it stays a no-op for lists that are not loaded).
+pub fn update_metadata(store: &Store, filter: &Filter, id: i64) -> Result<()> {
+    let row = store.list(id)?.ok_or(Error::NotFound)?;
+    let action = if row.action == "track" {
+        ListAction::Track
+    } else {
+        ListAction::Block
+    };
+    filter.with_mut(|state| state.update_meta(row.id, &row.category, action));
     Ok(())
 }
 
@@ -237,6 +270,8 @@ mod tests {
                 url: "/tmp/ferrous-test-list.txt".to_string(),
                 interval_hours: 6,
                 format: "plain".to_string(),
+                category: "ads".to_string(),
+                action: "block".to_string(),
             }],
             adlists_file: None,
             ..Config::default()
@@ -269,6 +304,8 @@ mod tests {
             bad_regex: 0,
             last_error: None,
             updated_unix: Some(1_000),
+            category: "ads".into(),
+            action: "block".into(),
         };
         assert!(!is_due(&row, 1_000 + 6 * 3600 - 1));
         assert!(is_due(&row, 1_000 + 6 * 3600));
@@ -288,6 +325,8 @@ mod tests {
             url: path.to_string_lossy().into_owned(),
             interval_hours: 24,
             format: "plain".to_string(),
+            category: "ads".to_string(),
+            action: "block".to_string(),
         }];
         config.allowlist = vec!["ok.example".to_string()];
 

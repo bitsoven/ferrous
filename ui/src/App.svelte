@@ -4,6 +4,7 @@
   import Dashboard from './components/Dashboard.svelte';
   import Lists from './components/Lists.svelte';
   import Clients from './components/Clients.svelte';
+  import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
   import Stats from './components/Stats.svelte';
 
@@ -11,6 +12,7 @@
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'lists', label: 'Lists' },
     { id: 'clients', label: 'Clients' },
+    { id: 'guardian', label: 'Guardian' },
     { id: 'querylog', label: 'Query log' },
     { id: 'stats', label: 'Stats' },
   ];
@@ -76,6 +78,8 @@
       <Lists />
     {:else if tab === 'clients'}
       <Clients />
+    {:else if tab === 'guardian'}
+      <Guardian />
     {:else if tab === 'querylog'}
       <QueryLog />
     {:else if tab === 'stats'}

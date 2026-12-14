@@ -5,19 +5,26 @@ use std::{
 
 use async_trait::async_trait;
 
+mod guardian;
+
 use crate::{
-    ApiError, Backend, ClientPatch, ClientView, CountItem, DayStat, ListPatch, ListView, NewClient,
-    NewList, QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView,
+    ApiError, Backend, ClientPatch, ClientView, CountItem, DayStat, GuardianPatch, GuardianView,
+    ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest, QueryEntry, QueryLogPage,
+    QueryLogQuery, QuotaPatch, QuotaView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    TimeRequestView,
 };
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct FakeState {
     lists: Vec<ListView>,
     clients: Vec<ClientView>,
+    guardian: GuardianView,
+    time_requests: Vec<TimeRequestView>,
     next_id: i64,
     pub(crate) refresh_count: usize,
     pub(crate) last_query_log: Option<QueryLogQuery>,
     pub(crate) last_stats: Option<StatsQuery>,
+    pub(crate) last_time_request_query: Option<TimeRequestQuery>,
 }
 
 pub(crate) struct FakeBackend {
@@ -30,8 +37,21 @@ impl FakeBackend {
             state: Mutex::new(FakeState {
                 lists: vec![seed_list()],
                 clients: vec![seed_client()],
+                guardian: GuardianView {
+                    household_paused: false,
+                    alert_categories: vec!["ads".into(), "adult".into()],
+                    alert_webhook_configured: true,
+                },
+                time_requests: vec![
+                    seed_time_request(1, "pending", None),
+                    seed_time_request(2, "approved", Some(1_700_000_500)),
+                    seed_time_request(3, "pending", None),
+                ],
                 next_id: 100,
-                ..FakeState::default()
+                refresh_count: 0,
+                last_query_log: None,
+                last_stats: None,
+                last_time_request_query: None,
             }),
         })
     }
@@ -50,6 +70,8 @@ fn seed_list() -> ListView {
         id: 1,
         url: "https://example.com/hosts.txt".into(),
         format: "hosts".into(),
+        category: "ads".into(),
+        action: "block".into(),
         interval_hours: 24,
         enabled: true,
         blocked_rules: 1000,
@@ -68,6 +90,27 @@ fn seed_client() -> ClientView {
         ip: "192.168.1.10".into(),
         enabled: true,
         list_ids: vec![1],
+        paused: false,
+        quotas: vec![QuotaView {
+            id: 1,
+            category: "gaming".into(),
+            minutes: 60,
+            days_mask: 31,
+        }],
+    }
+}
+
+fn seed_time_request(id: i64, status: &str, decided_unix: Option<i64>) -> TimeRequestView {
+    TimeRequestView {
+        id,
+        client_id: 1,
+        client_name: "laptop".into(),
+        client_ip: "192.168.1.10".into(),
+        category: "gaming".into(),
+        minutes: 30,
+        status: status.into(),
+        created_unix: 1_700_000_000,
+        decided_unix,
     }
 }
 
@@ -113,6 +156,8 @@ impl Backend for FakeBackend {
             id,
             url: new.url,
             format: new.format.unwrap_or_else(|| "hosts".into()),
+            category: new.category.unwrap_or_else(|| "general".into()),
+            action: new.action.unwrap_or_else(|| "block".into()),
             interval_hours: new.interval_hours.unwrap_or(24),
             enabled: true,
             blocked_rules: 0,
@@ -141,6 +186,12 @@ impl Backend for FakeBackend {
         }
         if let Some(hours) = patch.interval_hours {
             list.interval_hours = hours;
+        }
+        if let Some(category) = patch.category {
+            list.category = category;
+        }
+        if let Some(action) = patch.action {
+            list.action = action;
         }
         Ok(list.clone())
     }
@@ -185,6 +236,8 @@ impl Backend for FakeBackend {
             ip: new.ip,
             enabled: true,
             list_ids: new.list_ids,
+            paused: false,
+            quotas: Vec::new(),
         };
         state.clients.push(view.clone());
         Ok(view)
@@ -208,6 +261,9 @@ impl Backend for FakeBackend {
         }
         if let Some(list_ids) = patch.list_ids {
             client.list_ids = list_ids;
+        }
+        if let Some(paused) = patch.paused {
+            client.paused = paused;
         }
         Ok(client.clone())
     }
@@ -234,6 +290,8 @@ impl Backend for FakeBackend {
                 rcode: 3,
                 blocked: true,
                 latency_us: 120,
+                category: Some("ads".into()),
+                reason: Some("blocklist".into()),
             },
             QueryEntry {
                 ts: 1_700_000_101,
@@ -243,6 +301,8 @@ impl Backend for FakeBackend {
                 rcode: 0,
                 blocked: false,
                 latency_us: 340,
+                category: None,
+                reason: None,
             },
         ];
         if let Some(blocked) = query.blocked {
@@ -278,5 +338,48 @@ impl Backend for FakeBackend {
                 count: 9,
             }],
         })
+    }
+
+    async fn guardian(&self) -> Result<GuardianView, ApiError> {
+        guardian::get(self)
+    }
+
+    async fn set_guardian(&self, patch: GuardianPatch) -> Result<GuardianView, ApiError> {
+        guardian::set(self, patch)
+    }
+
+    async fn add_quota(&self, client_id: i64, new: NewQuota) -> Result<QuotaView, ApiError> {
+        guardian::add_quota(self, client_id, new)
+    }
+
+    async fn patch_quota(&self, id: i64, patch: QuotaPatch) -> Result<QuotaView, ApiError> {
+        guardian::patch_quota(self, id, patch)
+    }
+
+    async fn delete_quota(&self, id: i64) -> Result<(), ApiError> {
+        guardian::delete_quota(self, id)
+    }
+
+    async fn time_requests(
+        &self,
+        query: TimeRequestQuery,
+    ) -> Result<Vec<TimeRequestView>, ApiError> {
+        guardian::time_requests(self, query)
+    }
+
+    async fn decide_time_request(
+        &self,
+        id: i64,
+        approve: bool,
+    ) -> Result<TimeRequestView, ApiError> {
+        guardian::decide_time_request(self, id, approve)
+    }
+
+    async fn create_time_request(
+        &self,
+        client_ip: String,
+        new: NewTimeRequest,
+    ) -> Result<TimeRequestView, ApiError> {
+        guardian::create_time_request(self, client_ip, new)
     }
 }

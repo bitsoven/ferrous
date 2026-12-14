@@ -11,11 +11,13 @@ ferrous-core = { path = "crates/core" }
 ferrous-blocklist = { path = "crates/blocklist" }
 
 async-trait = "0.1"
+chrono = "0.4"
 lru = "0.19"
 rcgen = "0.14"
 regex = "1.13"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1.0"

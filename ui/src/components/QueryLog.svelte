@@ -125,7 +125,7 @@
       </p>
     {:else}
       <div class="table-wrap" aria-busy={loading}>
-        <table class="wide" style="min-width: 720px">
+        <table class="wide" style="min-width: 900px">
           <thead>
             <tr>
               <th>Time (local)</th>
@@ -133,7 +133,9 @@
               <th>Name</th>
               <th>Type</th>
               <th>Rcode</th>
+              <th>Category</th>
               <th>Blocked</th>
+              <th>Reason</th>
               <th class="num">Latency</th>
             </tr>
           </thead>
@@ -145,10 +147,24 @@
                 <td class="break mono" style="min-width: 12rem">{e.name || '—'}</td>
                 <td class="nowrap">{e.qtype || '—'}</td>
                 <td class="nowrap small">{fmtRcode(e.rcode)}</td>
+                <td>
+                  {#if e.category}
+                    <span class="chip">{e.category}</span>
+                  {:else}
+                    <span class="muted">—</span>
+                  {/if}
+                </td>
                 <td class="nowrap">
                   <span class="badge {e.blocked ? 'badge-blocked' : 'badge-allowed'}">
                     {e.blocked ? 'Blocked' : 'Forwarded'}
                   </span>
+                </td>
+                <td class="nowrap">
+                  {#if e.reason}
+                    <span class="badge badge-muted cell-mono" style="font-weight: 600">{e.reason}</span>
+                  {:else}
+                    <span class="muted">—</span>
+                  {/if}
                 </td>
                 <td class="num">{fmtLatencyMs(e.latencyUs)}</td>
               </tr>

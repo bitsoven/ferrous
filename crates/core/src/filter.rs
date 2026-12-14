@@ -1,5 +1,5 @@
 //! The live filter: one compiled matcher per enabled list, per-client list
-//! assignments, and the global allowlist (Phase 3).
+//! assignments, and the global allowlist (Phase 3/4).
 //!
 //! Classification holds a read lock only for the duration of the in-memory
 //! lookups (no await), so list reloads can swap matchers without stalling
@@ -16,6 +16,27 @@ pub struct Filter {
     inner: Arc<RwLock<FilterState>>,
 }
 
+/// A list either blocks matches or only classifies them into its category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListAction {
+    Block,
+    Track,
+}
+
+/// What the blocklists say about one domain for one client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Unlisted,
+    Allowed,
+    Blocked {
+        category: Option<String>,
+    },
+    /// A `track` list matched: never blocks by itself; Guardian quotas decide.
+    Tracked {
+        category: String,
+    },
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct FilterState {
     /// One matcher per enabled list, keyed by its store id.
@@ -29,6 +50,8 @@ pub(crate) struct FilterState {
 #[derive(Debug)]
 pub(crate) struct ListMatcher {
     pub id: i64,
+    pub category: String,
+    pub action: ListAction,
     pub engine: Engine,
 }
 
@@ -49,12 +72,11 @@ impl Filter {
         self.with_mut(|guard| *guard = state);
     }
 
-    /// Classifies `domain` for the client at `client`.
+    /// Full classification for the query path (Phase 4).
     ///
-    /// Unknown client IPs use every enabled list. A client with an assigned
-    /// list set is checked against those lists only. The global allowlist wins
-    /// over everything, and a list's own `@@` exception wins over any block.
-    pub fn classify(&self, client: IpAddr, domain: &str) -> Verdict {
+    /// Block-action matches take precedence over track-action matches; a list's
+    /// `@@` exception or the global allowlist wins over any block.
+    pub(crate) fn evaluate(&self, client: IpAddr, domain: &str) -> Outcome {
         let guard = self
             .inner
             .read()
@@ -62,11 +84,12 @@ impl Filter {
         let state = &*guard;
 
         if state.allow.classify(domain) == Verdict::Allowed {
-            return Verdict::Allowed;
+            return Outcome::Allowed;
         }
 
         let assigned = state.clients.get(&client);
-        let mut blocked = false;
+        let mut blocked: Option<String> = None;
+        let mut tracked: Option<String> = None;
         for list in &state.lists {
             let applies = match assigned {
                 Some(ids) => ids.contains(&list.id),
@@ -76,26 +99,51 @@ impl Filter {
                 continue;
             }
             match list.engine.classify(domain) {
-                Verdict::Allowed => return Verdict::Allowed,
-                Verdict::Blocked => blocked = true,
+                Verdict::Allowed => return Outcome::Allowed,
+                Verdict::Blocked => match list.action {
+                    ListAction::Block => {
+                        if blocked.is_none() {
+                            blocked = Some(list.category.clone());
+                        }
+                    }
+                    ListAction::Track => {
+                        if tracked.is_none() {
+                            tracked = Some(list.category.clone());
+                        }
+                    }
+                },
                 Verdict::Unlisted => {}
             }
         }
 
-        if blocked {
-            Verdict::Blocked
+        if let Some(category) = blocked {
+            Outcome::Blocked {
+                category: Some(category),
+            }
+        } else if let Some(category) = tracked {
+            Outcome::Tracked { category }
         } else {
-            Verdict::Unlisted
+            Outcome::Unlisted
+        }
+    }
+
+    /// Blocklist verdict only; track-list matches report `Unlisted`.
+    #[cfg(test)]
+    pub fn classify(&self, client: IpAddr, domain: &str) -> Verdict {
+        match self.evaluate(client, domain) {
+            Outcome::Allowed => Verdict::Allowed,
+            Outcome::Blocked { .. } => Verdict::Blocked,
+            Outcome::Unlisted | Outcome::Tracked { .. } => Verdict::Unlisted,
         }
     }
 }
 
 impl FilterState {
-    /// Adds or replaces the matcher for list `id` (new list, refresh, enable).
-    pub(crate) fn set_list(&mut self, id: i64, engine: Engine) {
-        match self.lists.iter_mut().find(|list| list.id == id) {
-            Some(existing) => existing.engine = engine,
-            None => self.lists.push(ListMatcher { id, engine }),
+    /// Adds or replaces the matcher for a list (new list, refresh, enable).
+    pub(crate) fn set_list(&mut self, matcher: ListMatcher) {
+        match self.lists.iter_mut().find(|list| list.id == matcher.id) {
+            Some(existing) => *existing = matcher,
+            None => self.lists.push(matcher),
         }
     }
 
@@ -106,6 +154,15 @@ impl FilterState {
 
     pub(crate) fn set_clients(&mut self, clients: HashMap<IpAddr, Vec<i64>>) {
         self.clients = clients;
+    }
+
+    /// Updates the category/action metadata of an installed matcher in place,
+    /// keeping its compiled rules (used when a list is patched via the API).
+    pub(crate) fn update_meta(&mut self, id: i64, category: &str, action: ListAction) {
+        if let Some(existing) = self.lists.iter_mut().find(|list| list.id == id) {
+            existing.category = category.to_string();
+            existing.action = action;
+        }
     }
 }
 
@@ -121,19 +178,32 @@ mod tests {
         engine
     }
 
+    fn block_list(id: i64, category: &str, rules: &str) -> ListMatcher {
+        ListMatcher {
+            id,
+            category: category.to_string(),
+            action: ListAction::Block,
+            engine: engine(rules),
+        }
+    }
+
+    fn track_list(id: i64, category: &str, rules: &str) -> ListMatcher {
+        ListMatcher {
+            id,
+            category: category.to_string(),
+            action: ListAction::Track,
+            engine: engine(rules),
+        }
+    }
+
     fn state() -> FilterState {
         let mut allow = Engine::new();
         allow.add_allow_pattern("trusted.example");
         FilterState {
             lists: vec![
-                ListMatcher {
-                    id: 1,
-                    engine: engine("||ads.example^\n@@||ok.ads.example^\n"),
-                },
-                ListMatcher {
-                    id: 2,
-                    engine: engine("||tracker.example^\n"),
-                },
+                block_list(1, "ads", "||ads.example^\n@@||ok.ads.example^\n"),
+                block_list(2, "tracker", "||tracker.example^\n"),
+                track_list(3, "social", "||social.example^\n"),
             ],
             clients: HashMap::from([("192.0.2.10".parse().expect("ip"), vec![2])]),
             allow,
@@ -190,7 +260,7 @@ mod tests {
         filter.with_mut(|state| state.remove_list(2));
         assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Unlisted);
 
-        filter.with_mut(|state| state.set_list(3, engine("||tracker.example^\n")));
+        filter.with_mut(|state| state.set_list(block_list(4, "tracker", "||tracker.example^\n")));
         assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Blocked);
 
         filter.with_mut(|state| state.set_clients(HashMap::new()));
@@ -199,6 +269,41 @@ mod tests {
             filter.classify(assigned, "ads.example"),
             Verdict::Blocked,
             "clearing scopes puts the client back on all lists"
+        );
+    }
+
+    #[test]
+    fn track_lists_classify_without_blocking() {
+        let filter = filter(state());
+        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
+
+        assert_eq!(
+            filter.evaluate(ip, "social.example"),
+            Outcome::Tracked {
+                category: "social".into()
+            }
+        );
+        assert_eq!(
+            filter.classify(ip, "social.example"),
+            Verdict::Unlisted,
+            "track lists never block on their own"
+        );
+    }
+
+    #[test]
+    fn block_action_wins_over_track_for_the_same_domain() {
+        let mut state = state();
+        state
+            .lists
+            .push(track_list(5, "ads", "||tracker.example^\n"));
+        let filter = filter(state);
+        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
+
+        assert_eq!(
+            filter.evaluate(ip, "tracker.example"),
+            Outcome::Blocked {
+                category: Some("tracker".into())
+            }
         );
     }
 }

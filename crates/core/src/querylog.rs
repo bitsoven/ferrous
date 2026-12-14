@@ -27,9 +27,19 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS queries(
     qtype INTEGER NOT NULL,
     rcode INTEGER NOT NULL,
     blocked INTEGER NOT NULL,
-    latency_us INTEGER NOT NULL
+    latency_us INTEGER NOT NULL,
+    category TEXT,
+    reason TEXT
 );
 CREATE INDEX IF NOT EXISTS queries_ts ON queries(ts);";
+
+/// Columns added after the first release; existing databases are altered in
+/// place so no query history is lost on upgrade.
+const ADDED_COLUMNS: &[(&str, &str)] = &[("category", "TEXT"), ("reason", "TEXT")];
+
+/// Usage lookup for Guardian quotas: client + category over the current day.
+const USAGE_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS queries_client_category ON queries(client, category, ts)";
 
 #[derive(Debug, thiserror::Error)]
 pub enum QueryLogError {
@@ -51,6 +61,10 @@ pub struct Entry {
     pub rcode: u16,
     pub blocked: bool,
     pub latency_us: u64,
+    /// Matched list category, when a list matched (Phase 4).
+    pub category: Option<String>,
+    /// Why it was blocked: paused, household_paused, list:<cat>, quota:<cat>.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug)]
@@ -74,6 +88,7 @@ impl QueryLog {
         let conn = Connection::open(path.as_ref())?;
         configure(&conn)?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         prune(&conn, retention_days)?;
 
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
@@ -138,12 +153,32 @@ fn prune(conn: &Connection, retention_days: u32) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn borrow_text(value: &Option<String>) -> Option<&str> {
+    value.as_deref()
+}
+
+/// Adds columns missing from databases created by older releases.
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare("PRAGMA table_info(queries)")?;
+    let existing: Vec<String> = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(statement);
+
+    for (name, sql_type) in ADDED_COLUMNS {
+        if !existing.iter().any(|column| column == name) {
+            conn.execute_batch(&format!("ALTER TABLE queries ADD COLUMN {name} {sql_type}"))?;
+        }
+    }
+    conn.execute_batch(USAGE_INDEX)
+}
+
 fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
     let db_tx = conn.unchecked_transaction()?;
     {
         let mut stmt = db_tx.prepare_cached(
-            "INSERT INTO queries(ts, client, name, qtype, rcode, blocked, latency_us)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO queries(ts, client, name, qtype, rcode, blocked, latency_us, category, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )?;
         for entry in batch {
             stmt.execute(params![
@@ -154,6 +189,8 @@ fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
                 entry.rcode,
                 entry.blocked,
                 i64::try_from(entry.latency_us).unwrap_or(i64::MAX),
+                borrow_text(&entry.category),
+                borrow_text(&entry.reason),
             ])?;
         }
     }
@@ -227,6 +264,8 @@ mod tests {
             rcode: 0,
             blocked: false,
             latency_us: 1234,
+            category: None,
+            reason: None,
         }
     }
 
@@ -234,7 +273,7 @@ mod tests {
         let conn = Connection::open(path).unwrap();
         let mut stmt = conn
             .prepare(
-                "SELECT ts, client, name, qtype, rcode, blocked, latency_us
+                "SELECT ts, client, name, qtype, rcode, blocked, latency_us, category, reason
                  FROM queries ORDER BY id",
             )
             .unwrap();
@@ -248,6 +287,8 @@ mod tests {
                     rcode: row.get(4)?,
                     blocked: row.get::<_, i64>(5)? != 0,
                     latency_us: u64::try_from(row.get::<_, i64>(6)?).unwrap_or(u64::MAX),
+                    category: row.get(7)?,
+                    reason: row.get(8)?,
                 })
             })
             .unwrap();
@@ -274,6 +315,8 @@ mod tests {
                 rcode: 0,
                 blocked: false,
                 latency_us: 0,
+                category: None,
+                reason: None,
             },
         ];
 
@@ -299,6 +342,8 @@ mod tests {
             rcode: 0,
             blocked: false,
             latency_us: 5,
+            category: None,
+            reason: None,
         };
         {
             let conn = Connection::open(&path).unwrap();

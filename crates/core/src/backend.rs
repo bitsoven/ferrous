@@ -1,36 +1,47 @@
-//! `ferrous-api` backend: the REST/UI facade over the store, filter, cache and
-//! query log.
+//! `ferrous-api` backend: the REST/UI facade over the store, filter, Guardian,
+//! cache and query log.
 
-use async_trait::async_trait;
-use ferrous_api::{
-    ApiError, Backend, ClientPatch, ClientView, CountItem, DayStat, ListPatch, ListView, NewClient,
-    NewList, QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView,
-};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use async_trait::async_trait;
+use ferrous_api::{
+    ApiError, Backend, ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList,
+    QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView,
+};
+
 use crate::cache::Cache;
 use crate::error::Error;
 use crate::filter::Filter;
+use crate::guardian::Guardian;
 use crate::lists;
-use crate::logquery::{CountStat, LogFilter, LogReader, Stats};
+use crate::logquery::{LogFilter, LogReader, Stats};
 use crate::source;
-use crate::state::{ClientRow, ListRow, Store};
+use crate::state::Store;
+use views::{api, client_view, count_item, day_stat, list_view};
+
+mod guardian;
+mod views;
 
 const DEFAULT_INTERVAL_HOURS: u64 = 24;
+const DEFAULT_LIST_CATEGORY: &str = "ads";
+const DEFAULT_LIST_ACTION: &str = "block";
 const DEFAULT_LOG_LIMIT: usize = 100;
 const MAX_LOG_LIMIT: usize = 1000;
 const DEFAULT_STATS_DAYS: u32 = 7;
 const MAX_STATS_DAYS: u32 = 365;
 
 pub(crate) struct ApiBackend {
-    store: Arc<Store>,
-    filter: Filter,
-    cache: Arc<Mutex<Cache>>,
-    log: Option<LogReader>,
-    http: reqwest::Client,
-    started: Instant,
+    pub(super) store: Arc<Store>,
+    pub(super) filter: Filter,
+    pub(super) cache: Arc<Mutex<Cache>>,
+    pub(super) log: Option<LogReader>,
+    pub(super) http: reqwest::Client,
+    pub(super) guardian: Arc<Guardian>,
+    pub(super) alert_categories: Vec<String>,
+    pub(super) alert_webhook_configured: bool,
+    pub(super) started: Instant,
 }
 
 impl ApiBackend {
@@ -39,6 +50,9 @@ impl ApiBackend {
         filter: Filter,
         cache: Arc<Mutex<Cache>>,
         log_path: Option<&std::path::Path>,
+        guardian: Arc<Guardian>,
+        alert_categories: Vec<String>,
+        alert_webhook_configured: bool,
     ) -> Result<Self, Error> {
         Ok(Self {
             store,
@@ -46,6 +60,9 @@ impl ApiBackend {
             cache,
             log: log_path.map(LogReader::new),
             http: source::http_client()?,
+            guardian,
+            alert_categories,
+            alert_webhook_configured,
             started: Instant::now(),
         })
     }
@@ -54,26 +71,12 @@ impl ApiBackend {
 #[async_trait]
 impl Backend for ApiBackend {
     async fn status(&self) -> Result<StatusView, ApiError> {
-        let stats = {
+        let (stats, entries, capacity) = {
             let cache = self
                 .cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cache.stats()
-        };
-        let entries = {
-            let cache = self
-                .cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cache.len()
-        };
-        let capacity = {
-            let cache = self
-                .cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            cache.capacity()
+            (cache.stats(), cache.len(), cache.capacity())
         };
         let (queries_total, queries_blocked) = self.log_totals()?;
 
@@ -113,10 +116,12 @@ impl Backend for ApiBackend {
         if interval == 0 {
             return Err(ApiError::Invalid("intervalHours must be at least 1".into()));
         }
+        let category = new.category.unwrap_or_else(|| DEFAULT_LIST_CATEGORY.into());
+        let action = new.action.unwrap_or_else(|| DEFAULT_LIST_ACTION.into());
 
         let row = self
             .store
-            .insert_list(url, &format, interval)
+            .insert_list(url, &format, interval, &category, &action)
             .map_err(api)?;
         // A failed first fetch is recorded on the row, not turned into a create
         // failure: the subscription exists and the UI shows the error.
@@ -136,6 +141,18 @@ impl Backend for ApiBackend {
                 return Err(ApiError::Invalid("intervalHours must be at least 1".into()));
             }
             self.store.set_list_interval(id, interval).map_err(api)?;
+        }
+        let mut metadata_changed = false;
+        if let Some(category) = &patch.category {
+            self.store.set_list_category(id, category).map_err(api)?;
+            metadata_changed = true;
+        }
+        if let Some(action) = &patch.action {
+            self.store.set_list_action(id, action).map_err(api)?;
+            metadata_changed = true;
+        }
+        if metadata_changed {
+            lists::update_metadata(&self.store, &self.filter, id).map_err(api)?;
         }
         if let Some(enabled) = patch.enabled
             && enabled != row.enabled
@@ -166,12 +183,13 @@ impl Backend for ApiBackend {
     }
 
     async fn clients(&self) -> Result<Vec<ClientView>, ApiError> {
+        let quotas = self.store.quotas().map_err(api)?;
         Ok(self
             .store
             .clients()
             .map_err(api)?
             .iter()
-            .map(client_view)
+            .map(|client| client_view(client, &quotas))
             .collect())
     }
 
@@ -191,7 +209,8 @@ impl Backend for ApiBackend {
             .insert_client(name, ip, &new.list_ids)
             .map_err(api)?;
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
-        Ok(client_view(&row))
+        self.guardian.reload().map_err(api)?;
+        Ok(client_view(&row, &[]))
     }
 
     async fn patch_client(&self, id: i64, patch: ClientPatch) -> Result<ClientView, ApiError> {
@@ -213,22 +232,30 @@ impl Backend for ApiBackend {
         {
             self.store.set_client_enabled(id, enabled).map_err(api)?;
         }
+        if let Some(paused) = patch.paused
+            && paused != row.paused
+        {
+            self.store.set_client_paused(id, paused).map_err(api)?;
+        }
         if let Some(list_ids) = &patch.list_ids {
             self.store.set_client_lists(id, list_ids).map_err(api)?;
         }
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
 
         let updated = self
             .store
             .client(id)
             .map_err(api)?
             .ok_or(ApiError::NotFound)?;
-        Ok(client_view(&updated))
+        let quotas = self.store.quotas().map_err(api)?;
+        Ok(client_view(&updated, &quotas))
     }
 
     async fn delete_client(&self, id: i64) -> Result<(), ApiError> {
         self.store.delete_client(id).map_err(api)?;
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
         Ok(())
     }
 
@@ -265,6 +292,8 @@ impl Backend for ApiBackend {
                     rcode: row.rcode,
                     blocked: row.blocked,
                     latency_us: row.latency_us,
+                    category: row.category,
+                    reason: row.reason,
                 })
                 .collect(),
         })
@@ -286,85 +315,58 @@ impl Backend for ApiBackend {
             top_clients: stats.top_clients.iter().map(count_item).collect(),
         })
     }
-}
-
-impl ApiBackend {
-    async fn fresh_list(&self, id: i64) -> Result<ListView, ApiError> {
-        self.store
-            .list(id)
-            .map_err(api)?
-            .map(|row| list_view(&row))
-            .ok_or(ApiError::NotFound)
+    async fn guardian(&self) -> Result<ferrous_api::GuardianView, ApiError> {
+        self.guardian_api().await
     }
 
-    fn log_totals(&self) -> Result<(u64, u64), ApiError> {
-        let Some(reader) = &self.log else {
-            return Ok((0, 0));
-        };
-        let (total, _) = reader
-            .page(&LogFilter {
-                limit: 1,
-                ..LogFilter::default()
-            })
-            .map_err(api)?;
-        let (blocked, _) = reader
-            .page(&LogFilter {
-                limit: 1,
-                blocked_only: true,
-                ..LogFilter::default()
-            })
-            .map_err(api)?;
-        Ok((total, blocked))
+    async fn set_guardian(
+        &self,
+        patch: ferrous_api::GuardianPatch,
+    ) -> Result<ferrous_api::GuardianView, ApiError> {
+        self.set_guardian_api(patch).await
     }
-}
 
-fn list_view(row: &ListRow) -> ListView {
-    ListView {
-        id: row.id,
-        url: row.url.clone(),
-        format: row.format.clone(),
-        interval_hours: row.interval_hours,
-        enabled: row.enabled,
-        blocked_rules: row.blocked_rules,
-        allowed_rules: row.allowed_rules,
-        skipped: row.skipped,
-        bad_regex: row.bad_regex,
-        last_error: row.last_error.clone(),
-        updated_unix: row.updated_unix,
+    async fn add_quota(
+        &self,
+        client_id: i64,
+        new: ferrous_api::NewQuota,
+    ) -> Result<ferrous_api::QuotaView, ApiError> {
+        self.add_quota_api(client_id, new).await
     }
-}
 
-fn client_view(row: &ClientRow) -> ClientView {
-    ClientView {
-        id: row.id,
-        name: row.name.clone(),
-        ip: row.ip.to_string(),
-        enabled: row.enabled,
-        list_ids: row.list_ids.clone(),
+    async fn patch_quota(
+        &self,
+        id: i64,
+        patch: ferrous_api::QuotaPatch,
+    ) -> Result<ferrous_api::QuotaView, ApiError> {
+        self.patch_quota_api(id, patch).await
     }
-}
 
-fn day_stat(stat: &crate::logquery::DayStat) -> DayStat {
-    DayStat {
-        date: stat.date.clone(),
-        total: stat.total,
-        blocked: stat.blocked,
+    async fn delete_quota(&self, id: i64) -> Result<(), ApiError> {
+        self.delete_quota_api(id).await
     }
-}
 
-fn count_item(item: &CountStat) -> CountItem {
-    CountItem {
-        key: item.key.clone(),
-        count: item.count,
+    async fn time_requests(
+        &self,
+        query: ferrous_api::TimeRequestQuery,
+    ) -> Result<Vec<ferrous_api::TimeRequestView>, ApiError> {
+        self.time_requests_api(query).await
     }
-}
 
-fn api(err: Error) -> ApiError {
-    match err {
-        Error::NotFound => ApiError::NotFound,
-        Error::Conflict(message) => ApiError::Conflict(message),
-        Error::Config(message) => ApiError::Invalid(message),
-        other => ApiError::Unavailable(other.to_string()),
+    async fn decide_time_request(
+        &self,
+        id: i64,
+        approve: bool,
+    ) -> Result<ferrous_api::TimeRequestView, ApiError> {
+        self.decide_time_request_api(id, approve).await
+    }
+
+    async fn create_time_request(
+        &self,
+        client_ip: String,
+        new: ferrous_api::NewTimeRequest,
+    ) -> Result<ferrous_api::TimeRequestView, ApiError> {
+        self.create_time_request_api(client_ip, new).await
     }
 }
 

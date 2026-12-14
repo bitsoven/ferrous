@@ -59,6 +59,24 @@ noticed regressions — has not been attempted.
   browser-tested against a mock API and the real stack was verified over HTTP,
   but not by a human click-through.
 
+**Phase 4 (Guardian Mode)** — implemented:
+- lists carry a `category` and an `action`: `block` lists block matches, `track`
+  lists only classify traffic so quotas can meter it.
+- per-client, per-category quotas in minutes/day with weekday masks; usage is
+  clustered from query-log timestamps at query time (no desyncing timer),
+  resets at local midnight, and approved time requests raise the day's budget.
+- one-tap pause per client and household-wide, applied before lists and even
+  allowlists.
+- repeated attempts in `alert_categories` send a JSON webhook
+  (`blocked_attempt`), with threshold, window and cooldown; time requests also
+  notify the webhook. Delivery never blocks DNS.
+- `/request.html` lets a device ask for more time without the admin token; the
+  Guardian tab approves or denies.
+- still to prove: the Phase 4 exit criterion (a 2-hour quota blocking exactly at
+  the mark, resetting at midnight, and instant pause) under real household use.
+  The behavior is covered by unit and end-to-end tests, not yet by a day of
+  lived use.
+
 ## Layout
 
 ```
@@ -114,6 +132,14 @@ Open `http://127.0.0.1:5301/` for the dashboard, lists, clients, query log and
 stats. A non-loopback `api_listen` refuses to start without `api_token`. Client
 entries assign lists by source IP; IPs with no entry use every enabled list.
 
+Guardian Mode lives in the same UI: the Guardian tab has the household pause
+switch, alert info and pending time requests; per-client pause toggles and
+quotas are on the Clients tab. Quotas need `query_log` enabled (usage is derived
+from query timestamps). Devices can ask for more time at
+`http://<ferrous>:5301/request.html`; approved minutes raise that day's budget.
+Attempt alerts and time-request notifications are POSTed as JSON to
+`alert_webhook` when configured.
+
 ## Check
 
 ```sh
@@ -129,5 +155,5 @@ themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
 
 ## Deliberately absent
 
-Upstream DoQ, DHCP, per-client time quotas (Guardian Mode), and the WireGuard
-cross-network path. Each arrives with its own phase (RULES §6).
+Upstream DoQ, DHCP, and the WireGuard cross-network path. Each arrives with its
+own phase (RULES §6).

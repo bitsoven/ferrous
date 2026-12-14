@@ -18,6 +18,8 @@ pub struct LogRow {
     pub rcode: u16,
     pub blocked: bool,
     pub latency_us: u64,
+    pub category: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +73,7 @@ impl LogReader {
 
         let mut statement = conn
             .prepare(&format!(
-                "SELECT ts, client, name, qtype, rcode, blocked, latency_us FROM queries{clause} ORDER BY id DESC LIMIT ? OFFSET ?"
+                "SELECT ts, client, name, qtype, rcode, blocked, latency_us, category, reason FROM queries{clause} ORDER BY id DESC LIMIT ? OFFSET ?"
             ))
             .map_err(map_err)?;
         let mut values: Vec<&dyn rusqlite::ToSql> = args
@@ -93,12 +95,36 @@ impl LogReader {
                     rcode: row.get(4)?,
                     blocked: row.get::<_, i64>(5)? != 0,
                     latency_us: row.get::<_, i64>(6)?.max(0) as u64,
+                    category: row.get(7)?,
+                    reason: row.get(8)?,
                 })
             })
             .map_err(map_err)?
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(map_err)?;
         Ok((total, rows))
+    }
+
+    /// Timestamps of non-blocked queries for one client and list category since
+    /// `since`, ascending. Used by Guardian to derive active usage.
+    pub fn category_timestamps(
+        &self,
+        client: &str,
+        category: &str,
+        since: i64,
+    ) -> Result<Vec<i64>> {
+        let conn = open(&self.path)?;
+        let mut statement = conn
+            .prepare(
+                "SELECT ts FROM queries WHERE client = ?1 AND category = ?2 AND ts >= ?3 AND blocked = 0 ORDER BY ts",
+            )
+            .map_err(map_err)?;
+        let rows = statement
+            .query_map(params![client, category, since], |row| row.get::<_, i64>(0))
+            .map_err(map_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_err)?;
+        Ok(rows)
     }
 
     pub fn stats(&self, days: u32) -> Result<Stats> {
@@ -216,6 +242,8 @@ mod tests {
             rcode: 0,
             blocked,
             latency_us: 42,
+            category: None,
+            reason: None,
         }
     }
 

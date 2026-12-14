@@ -438,6 +438,27 @@ button {
   color: var(--muted);
 }
 
+.alert-ok {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  color: var(--ok);
+}
+
+.weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.7rem;
+  min-height: 2.3rem;
+}
+
+/* ---------- Public request page ---------- */
+.request-shell {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 2rem 1rem 3rem;
+}
+
 .empty {
   padding: 1.5rem 0.75rem;
   text-align: center;
@@ -740,7 +761,8 @@ th.num {
     padding: 0.55rem 0.7rem;
   }
 
-  .btn {
+  .btn,
+  .seg button {
     min-height: 2.5rem;
   }
 

@@ -98,6 +98,17 @@ function normalizeList(l) {
     badRegex: num(l.badRegex),
     lastError: l.lastError ?? l.last_error ?? '',
     updatedUnix: l.updatedUnix ?? l.updated_unix ?? 0,
+    category: l.category ? String(l.category) : 'ads',
+    action: l.action === 'track' ? 'track' : 'block',
+  };
+}
+
+function normalizeQuota(q) {
+  return {
+    id: q.id,
+    category: q.category ? String(q.category) : '',
+    minutes: num(q.minutes),
+    daysMask: num(q.daysMask ?? q.days_mask, 127),
   };
 }
 
@@ -108,7 +119,9 @@ function normalizeClient(c) {
     name: c.name ?? '',
     ip: c.ip ?? '',
     enabled: c.enabled === undefined ? true : Boolean(c.enabled),
+    paused: Boolean(c.paused),
     listIds: Array.isArray(raw) ? raw : [],
+    quotas: (Array.isArray(c.quotas) ? c.quotas : []).map(normalizeQuota),
   };
 }
 
@@ -125,7 +138,34 @@ function normalizeLog(data) {
       rcode: e.rcode ?? '',
       blocked: Boolean(e.blocked),
       latencyUs: num(e.latencyUs ?? e.latency_us),
+      category: e.category ? String(e.category) : null,
+      reason: e.reason ? String(e.reason) : null,
     })),
+  };
+}
+
+function normalizeGuardian(d) {
+  const g = asObject(d, 'guardian');
+  const cats = g.alertCategories ?? g.alert_categories;
+  return {
+    householdPaused: Boolean(g.householdPaused ?? g.household_paused),
+    alertCategories: Array.isArray(cats) ? cats.map(String) : [],
+    alertWebhookConfigured: Boolean(g.alertWebhookConfigured ?? g.alert_webhook_configured),
+  };
+}
+
+function normalizeTimeRequest(r) {
+  const decided = r.decidedUnix ?? r.decided_unix;
+  return {
+    id: r.id,
+    clientId: r.clientId ?? r.client_id,
+    clientName: r.clientName ?? r.client_name ?? '',
+    clientIp: r.clientIp ?? r.client_ip ?? '',
+    category: r.category ? String(r.category) : '',
+    minutes: num(r.minutes),
+    status: r.status ?? 'pending',
+    createdUnix: r.createdUnix ?? r.created_unix ?? 0,
+    decidedUnix: decided === null || decided === undefined ? null : num(decided),
   };
 }
 
@@ -234,5 +274,46 @@ export const api = {
 
   async stats(days = 7) {
     return normalizeStats(await request(`/stats${query({ days })}`));
+  },
+
+  async guardian() {
+    return normalizeGuardian(await request('/guardian'));
+  },
+
+  updateGuardian(body) {
+    return request('/guardian', { method: 'PATCH', body }).then(normalizeGuardian);
+  },
+
+  addQuota(clientId, body) {
+    return request(`/clients/${idOf(clientId)}/quotas`, { method: 'POST', body }).then((d) =>
+      d ? normalizeQuota(d) : d,
+    );
+  },
+
+  updateQuota(id, body) {
+    return request(`/quotas/${idOf(id)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeQuota(d) : d,
+    );
+  },
+
+  deleteQuota(id) {
+    return request(`/quotas/${idOf(id)}`, { method: 'DELETE' });
+  },
+
+  async timeRequests(status = 'pending') {
+    const d = await request(`/time-requests${query({ status })}`);
+    return asArray(d, 'requests').map(normalizeTimeRequest);
+  },
+
+  approveTimeRequest(id) {
+    return request(`/time-requests/${idOf(id)}/approve`, { method: 'POST' }).then((d) =>
+      d ? normalizeTimeRequest(d) : d,
+    );
+  },
+
+  denyTimeRequest(id) {
+    return request(`/time-requests/${idOf(id)}/deny`, { method: 'POST' }).then((d) =>
+      d ? normalizeTimeRequest(d) : d,
+    );
   },
 };

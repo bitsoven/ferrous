@@ -1,6 +1,10 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
+  import { fmtInt } from '../lib/format.js';
+
+  const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const ALL_DAYS = [true, true, true, true, true, true, true];
 
   let clients = $state([]);
   let lists = $state([]);
@@ -18,6 +22,46 @@
   let formError = $state('');
   let saving = $state(false);
 
+  // Quota editor state.
+  let quotaClientId = $state(null);
+  let quotaCategory = $state('');
+  let quotaMinutes = $state('30');
+  let quotaDays = $state([...ALL_DAYS]);
+  let quotaFormError = $state('');
+  let quotaSaving = $state(false);
+  let quotaErrors = $state({});
+  let quotaBusy = $state({});
+  let editingQuotaId = $state(null);
+  let editQuotaMinutes = $state('');
+  let editQuotaDays = $state([...ALL_DAYS]);
+
+  function maskToDays(mask) {
+    const m = Number(mask) || 0;
+    return DAY_NAMES.map((_, i) => Boolean(m & (1 << i)));
+  }
+
+  // Bit 0 = Mon ... bit 6 = Sun.
+  function daysToMask(days) {
+    return days.reduce((m, on, i) => (on ? m | (1 << i) : m), 0);
+  }
+
+  function fmtDaysMask(mask) {
+    const m = Number(mask) || 0;
+    const on = DAY_NAMES.filter((_, i) => m & (1 << i));
+    if (on.length === 7) return 'Every day';
+    return on.length ? on.join(', ') : 'None';
+  }
+
+  function ensureQuotaClient() {
+    if (clients.length === 0) {
+      quotaClientId = null;
+      return;
+    }
+    if (!clients.some((c) => String(c.id) === String(quotaClientId))) {
+      quotaClientId = clients[0].id;
+    }
+  }
+
   async function load() {
     loading = true;
     error = '';
@@ -25,6 +69,7 @@
       const [c, l] = await Promise.all([api.clients(), api.lists()]);
       clients = c;
       lists = l;
+      ensureQuotaClient();
     } catch (e) {
       error = e.message;
     } finally {
@@ -37,6 +82,7 @@
   });
 
   let listNames = $derived(new Map(lists.map((l) => [String(l.id), l.url || `List ${l.id}`])));
+  let quotaClient = $derived(clients.find((c) => String(c.id) === String(quotaClientId)) ?? null);
 
   function resetForm() {
     editingId = null;
@@ -93,6 +139,17 @@
     }
   }
 
+  function mergeClient(prev, updated) {
+    return {
+      ...prev,
+      ...updated,
+      name: updated.name || prev.name,
+      ip: updated.ip || prev.ip,
+      listIds: Array.isArray(updated.listIds) ? updated.listIds : prev.listIds,
+      quotas: Array.isArray(updated.quotas) ? updated.quotas : prev.quotas,
+    };
+  }
+
   function replaceRow(updated, id) {
     clients = clients.map((c) => (c.id === id ? updated : c));
     if (editingId === id) {
@@ -109,21 +166,26 @@
     clients = clients.map((c) => (c.id === client.id ? { ...c, enabled: next } : c));
     try {
       const updated = await api.updateClient(client.id, { enabled: next });
-      if (updated && updated.id !== undefined) {
-        // PATCH may omit unchanged fields; keep known values when a field is missing.
-        replaceRow(
-          {
-            ...client,
-            ...updated,
-            name: updated.name || client.name,
-            ip: updated.ip || client.ip,
-            listIds: Array.isArray(updated.listIds) ? updated.listIds : client.listIds,
-          },
-          client.id,
-        );
-      }
+      // PATCH may omit unchanged fields; keep known values when a field is missing.
+      if (updated && updated.id !== undefined) replaceRow(mergeClient(client, updated), client.id);
     } catch (e) {
       clients = clients.map((c) => (c.id === client.id ? { ...c, enabled: client.enabled } : c));
+      rowErrors = { ...rowErrors, [client.id]: e.message };
+    } finally {
+      busy = { ...busy, [client.id]: '' };
+    }
+  }
+
+  async function togglePaused(client) {
+    const next = !client.paused;
+    rowErrors = { ...rowErrors, [client.id]: '' };
+    busy = { ...busy, [client.id]: 'pause' };
+    clients = clients.map((c) => (c.id === client.id ? { ...c, paused: next } : c));
+    try {
+      const updated = await api.updateClient(client.id, { paused: next });
+      if (updated && updated.id !== undefined) replaceRow(mergeClient(client, updated), client.id);
+    } catch (e) {
+      clients = clients.map((c) => (c.id === client.id ? { ...c, paused: client.paused } : c));
       rowErrors = { ...rowErrors, [client.id]: e.message };
     } finally {
       busy = { ...busy, [client.id]: '' };
@@ -139,9 +201,119 @@
       await api.deleteClient(client.id);
       clients = clients.filter((c) => c.id !== client.id);
       if (editingId === client.id) resetForm();
+      if (String(quotaClientId) === String(client.id)) {
+        quotaClientId = null;
+        ensureQuotaClient();
+      }
     } catch (e) {
       rowErrors = { ...rowErrors, [client.id]: e.message };
       busy = { ...busy, [client.id]: '' };
+    }
+  }
+
+  // ----- Quotas -----
+
+  function validateQuota(category, minutes, days) {
+    const cat = category.trim();
+    if (!cat) return { error: 'Category is required.' };
+    const mins = Number(minutes);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
+      return { error: 'Minutes per day must be a whole number between 1 and 1440.' };
+    }
+    const mask = daysToMask(days);
+    if (mask === 0) return { error: 'Pick at least one weekday.' };
+    return { category: cat, minutes: mins, daysMask: mask };
+  }
+
+  function patchQuotas(clientId, fn) {
+    clients = clients.map((c) => (c.id === clientId ? { ...c, quotas: fn(c.quotas) } : c));
+  }
+
+  async function addQuota(event) {
+    event.preventDefault();
+    quotaFormError = '';
+    if (!quotaClient) {
+      quotaFormError = 'Select a client first.';
+      return;
+    }
+    const checked = validateQuota(quotaCategory, quotaMinutes, quotaDays);
+    if (checked.error) {
+      quotaFormError = checked.error;
+      return;
+    }
+    const clientId = quotaClient.id;
+    quotaSaving = true;
+    try {
+      const created = await api.addQuota(clientId, {
+        category: checked.category,
+        minutes: checked.minutes,
+        daysMask: checked.daysMask,
+      });
+      if (created && created.id !== undefined) {
+        patchQuotas(clientId, (qs) => [...qs, created]);
+      } else {
+        await load();
+      }
+      quotaCategory = '';
+      quotaMinutes = '30';
+      quotaDays = [...ALL_DAYS];
+    } catch (e) {
+      quotaFormError = e.message;
+    } finally {
+      quotaSaving = false;
+    }
+  }
+
+  function startEditQuota(q) {
+    editingQuotaId = q.id;
+    editQuotaMinutes = q.minutes;
+    editQuotaDays = maskToDays(q.daysMask);
+    quotaErrors = { ...quotaErrors, [q.id]: '' };
+  }
+
+  function cancelEditQuota() {
+    editingQuotaId = null;
+  }
+
+  async function saveQuota(q) {
+    quotaErrors = { ...quotaErrors, [q.id]: '' };
+    const checked = validateQuota(q.category, editQuotaMinutes, editQuotaDays);
+    if (checked.error) {
+      quotaErrors = { ...quotaErrors, [q.id]: checked.error };
+      return;
+    }
+    if (!quotaClient) return;
+    const clientId = quotaClient.id;
+    quotaBusy = { ...quotaBusy, [q.id]: 'save' };
+    try {
+      const updated = await api.updateQuota(q.id, {
+        minutes: checked.minutes,
+        daysMask: checked.daysMask,
+      });
+      const next = updated && updated.id !== undefined ? updated : { ...q, ...checked };
+      patchQuotas(clientId, (qs) => qs.map((x) => (x.id === q.id ? next : x)));
+      if (editingQuotaId === q.id) editingQuotaId = null;
+    } catch (e) {
+      quotaErrors = { ...quotaErrors, [q.id]: e.message };
+    } finally {
+      quotaBusy = { ...quotaBusy, [q.id]: '' };
+    }
+  }
+
+  async function removeQuota(q) {
+    if (!quotaClient) return;
+    if (!confirm(`Delete quota "${q.category}"?`)) return;
+    const clientId = quotaClient.id;
+    quotaErrors = { ...quotaErrors, [q.id]: '' };
+    quotaBusy = { ...quotaBusy, [q.id]: 'delete' };
+    try {
+      await api.deleteQuota(q.id);
+      patchQuotas(clientId, (qs) => qs.filter((x) => x.id !== q.id));
+      if (editingQuotaId === q.id) editingQuotaId = null;
+    } catch (e) {
+      quotaErrors = { ...quotaErrors, [q.id]: e.message };
+    } finally {
+      quotaBusy = { ...quotaBusy, [q.id]: '' };
     }
   }
 </script>
@@ -186,6 +358,9 @@
       </label>
       <div class="field grow" style="flex-basis: 100%">
         <span id="assign-label">Assigned lists</span>
+        <p class="alert alert-info small" style="margin: 0">
+          <strong>No lists selected = all enabled lists apply.</strong>
+        </p>
         {#if lists.length === 0}
           <p class="small muted">No lists exist yet. Nothing to assign.</p>
         {:else}
@@ -197,7 +372,9 @@
                   checked={selected.includes(String(l.id))}
                   onchange={() => toggleSelected(l.id)}
                 />
-                <span class="url">{l.url}{#if !l.enabled} <span class="muted">(disabled)</span>{/if}</span>
+                <span class="url">
+                  {l.url}{#if l.category}<span class="muted">{' · '}{l.category}</span>{/if}{#if l.action === 'track'}<span class="muted">{' · '}track</span>{/if}{#if !l.enabled}<span class="muted">{' '}(disabled)</span>{/if}
+                </span>
               </label>
             {/each}
           </div>
@@ -229,12 +406,13 @@
       <p class="empty">No clients configured. All devices use every enabled list.</p>
     {:else}
       <div class="table-wrap">
-        <table class="wide" style="min-width: 720px">
+        <table class="wide" style="min-width: 820px">
           <thead>
             <tr>
               <th>Name</th>
               <th>IP</th>
               <th>Enabled</th>
+              <th>Paused</th>
               <th>Assigned lists</th>
               <th>Actions</th>
             </tr>
@@ -264,8 +442,24 @@
                   </label>
                 </td>
                 <td>
+                  <div class="row" style="gap: 0.4rem; flex-wrap: nowrap">
+                    <span class="badge {c.paused ? 'badge-blocked' : 'badge-muted'}">
+                      {c.paused ? 'Paused' : 'Not paused'}
+                    </span>
+                    <button
+                      class="btn btn-sm"
+                      disabled={Boolean(busy[c.id])}
+                      aria-pressed={c.paused}
+                      aria-label={`${c.paused ? 'Resume' : 'Pause'} client ${c.name || c.ip}`}
+                      onclick={() => togglePaused(c)}
+                    >
+                      {busy[c.id] === 'pause' ? '…' : c.paused ? 'Resume' : 'Pause'}
+                    </button>
+                  </div>
+                </td>
+                <td>
                   {#if c.listIds.length === 0}
-                    <span class="small muted">No lists (nothing blocked for this client)</span>
+                    <span class="small muted">All enabled lists apply</span>
                   {:else}
                     <div class="chips">
                       {#each c.listIds as id (id)}
@@ -300,6 +494,165 @@
             {/each}
           </tbody>
         </table>
+      </div>
+    {/if}
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h3>Screen-time quotas</h3>
+    </div>
+    <p class="small muted" style="margin-bottom: 0.75rem">
+      A quota applies on the checked weekdays and resets at midnight; outside checked days the
+      category is unlimited.
+    </p>
+    {#if loading && clients.length === 0}
+      <p class="loading" aria-live="polite">Loading quotas…</p>
+    {:else if clients.length === 0}
+      <p class="empty">Add a client first to set screen-time quotas.</p>
+    {:else}
+      <div class="stack">
+        <label class="field" style="max-width: 18rem">
+          <span>Client</span>
+          <select bind:value={quotaClientId}>
+            {#each clients as c (c.id)}
+              <option value={c.id}>{c.name || c.ip}</option>
+            {/each}
+          </select>
+        </label>
+
+        {#if quotaClient}
+          {#if quotaClient.quotas.length === 0}
+            <p class="empty">No quotas for {quotaClient.name || quotaClient.ip} yet. Add one below.</p>
+          {:else}
+            <div class="table-wrap">
+              <table class="wide" style="min-width: 560px">
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th class="num">Minutes / day</th>
+                    <th>Weekdays</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each quotaClient.quotas as q (q.id)}
+                    {@const editing = editingQuotaId === q.id}
+                    <tr>
+                      <td>
+                        <span class="chip">{q.category || '—'}</span>
+                        {#if quotaErrors[q.id]}
+                          <div class="alert alert-error small" role="alert" style="margin-top: 0.4rem">
+                            {quotaErrors[q.id]}
+                          </div>
+                        {/if}
+                      </td>
+                      <td class="num">
+                        {#if editing}
+                          <input
+                            type="number"
+                            min="1"
+                            max="1440"
+                            step="1"
+                            style="width: 6rem"
+                            aria-label={`Minutes per day for ${q.category}`}
+                            bind:value={editQuotaMinutes}
+                          />
+                        {:else}
+                          {fmtInt(q.minutes)}
+                        {/if}
+                      </td>
+                      <td>
+                        {#if editing}
+                          <div class="weekdays" role="group" aria-label={`Weekdays for ${q.category}`}>
+                            {#each DAY_NAMES as day, i (day)}
+                              <label class="check small">
+                                <input type="checkbox" bind:checked={editQuotaDays[i]} />
+                                <span>{day}</span>
+                              </label>
+                            {/each}
+                          </div>
+                        {:else}
+                          <span class="small">{fmtDaysMask(q.daysMask)}</span>
+                        {/if}
+                      </td>
+                      <td>
+                        {#if editing}
+                          <div class="btn-row">
+                            <button
+                              class="btn btn-sm btn-primary"
+                              disabled={Boolean(quotaBusy[q.id])}
+                              onclick={() => saveQuota(q)}
+                            >
+                              {quotaBusy[q.id] === 'save' ? 'Saving…' : 'Save'}
+                            </button>
+                            <button class="btn btn-sm" disabled={Boolean(quotaBusy[q.id])} onclick={cancelEditQuota}>
+                              Cancel
+                            </button>
+                          </div>
+                        {:else}
+                          <div class="btn-row">
+                            <button
+                              class="btn btn-sm"
+                              disabled={Boolean(quotaBusy[q.id])}
+                              aria-label={`Edit quota ${q.category}`}
+                              onclick={() => startEditQuota(q)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              class="btn btn-sm btn-danger"
+                              disabled={Boolean(quotaBusy[q.id])}
+                              aria-label={`Delete quota ${q.category}`}
+                              onclick={() => removeQuota(q)}
+                            >
+                              {quotaBusy[q.id] === 'delete' ? 'Deleting…' : 'Delete'}
+                            </button>
+                          </div>
+                        {/if}
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+
+          <form class="form-grid" onsubmit={addQuota}>
+            <label class="field" style="flex: 0 1 150px">
+              <span>Category</span>
+              <input type="text" name="quotaCategory" placeholder="social" bind:value={quotaCategory} />
+            </label>
+            <label class="field" style="flex: 0 1 130px">
+              <span>Minutes / day</span>
+              <input
+                type="number"
+                name="quotaMinutes"
+                min="1"
+                max="1440"
+                step="1"
+                bind:value={quotaMinutes}
+              />
+            </label>
+            <div class="field">
+              <span id="quota-days-label">Weekdays</span>
+              <div class="weekdays" role="group" aria-labelledby="quota-days-label">
+                {#each DAY_NAMES as day, i (day)}
+                  <label class="check small">
+                    <input type="checkbox" bind:checked={quotaDays[i]} />
+                    <span>{day}</span>
+                  </label>
+                {/each}
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary" disabled={quotaSaving}>
+              {quotaSaving ? 'Adding…' : 'Add quota'}
+            </button>
+          </form>
+          {#if quotaFormError}
+            <div class="alert alert-error" role="alert">{quotaFormError}</div>
+          {/if}
+        {/if}
       </div>
     {/if}
   </div>

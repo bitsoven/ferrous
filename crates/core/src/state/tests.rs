@@ -10,7 +10,7 @@ fn store() -> Store {
 fn list_crud_and_conflicts() {
     let store = store();
     let list = store
-        .insert_list("https://example.test/list.txt", "auto", 24)
+        .insert_list("https://example.test/list.txt", "auto", 24, "ads", "block")
         .expect("insert");
     assert_eq!(store.lists().expect("lists").len(), 1);
     assert_eq!(
@@ -18,7 +18,7 @@ fn list_crud_and_conflicts() {
         list.url
     );
 
-    let duplicate = store.insert_list("https://example.test/list.txt", "auto", 24);
+    let duplicate = store.insert_list("https://example.test/list.txt", "auto", 24, "ads", "block");
     assert!(matches!(duplicate, Err(Error::Conflict(_))));
 
     store.set_list_enabled(list.id, false).expect("disable");
@@ -37,11 +37,15 @@ fn seeds_only_an_empty_database() {
             url: "https://a.test/l.txt".into(),
             format: "auto".into(),
             interval_hours: 24,
+            category: "ads".into(),
+            action: "block".into(),
         },
         SeedList {
             url: "https://b.test/l.txt".into(),
             format: "auto".into(),
             interval_hours: 12,
+            category: "ads".into(),
+            action: "block".into(),
         },
     ];
     assert_eq!(store.seed_lists(&seeds).expect("seed"), 2);
@@ -53,10 +57,10 @@ fn seeds_only_an_empty_database() {
 fn client_assignment_round_trips() {
     let store = store();
     let a = store
-        .insert_list("https://a.test/l.txt", "auto", 24)
+        .insert_list("https://a.test/l.txt", "auto", 24, "ads", "block")
         .expect("a");
     let b = store
-        .insert_list("https://b.test/l.txt", "auto", 24)
+        .insert_list("https://b.test/l.txt", "auto", 24, "ads", "block")
         .expect("b");
     let ip: IpAddr = "192.0.2.10".parse().expect("ip");
 
@@ -97,7 +101,7 @@ fn client_rejects_unknown_list() {
 fn disabled_clients_and_empty_scopes_are_excluded() {
     let store = store();
     let list = store
-        .insert_list("https://a.test/l.txt", "auto", 24)
+        .insert_list("https://a.test/l.txt", "auto", 24, "ads", "block")
         .expect("list");
     let ip: IpAddr = "192.0.2.2".parse().expect("ip");
     let client = store

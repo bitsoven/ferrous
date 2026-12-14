@@ -17,6 +17,13 @@ async fn clients_crud_roundtrip() {
             "ip": "192.168.1.10",
             "enabled": true,
             "listIds": [1],
+            "paused": false,
+            "quotas": [{
+                "id": 1,
+                "category": "gaming",
+                "minutes": 60,
+                "daysMask": 31,
+            }],
         }])
     );
 
@@ -33,12 +40,19 @@ async fn clients_crud_roundtrip() {
     assert_eq!(created["ip"], "10.0.0.7");
     assert_eq!(created["enabled"], true);
     assert_eq!(created["listIds"], json!([1]));
+    assert_eq!(created["paused"], false);
+    assert_eq!(created["quotas"], json!([]));
 
     let (status, patched) = call(
         &app,
         Method::PATCH,
         &format!("/api/clients/{id}"),
-        Some(json!({ "name": "work phone", "enabled": false, "listIds": [1, 2] })),
+        Some(json!({
+            "name": "work phone",
+            "enabled": false,
+            "listIds": [1, 2],
+            "paused": true
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -46,6 +60,7 @@ async fn clients_crud_roundtrip() {
     assert_eq!(patched["name"], "work phone");
     assert_eq!(patched["enabled"], false);
     assert_eq!(patched["listIds"], json!([1, 2]));
+    assert_eq!(patched["paused"], true);
 
     let (status, deleted) = call(&app, Method::DELETE, &format!("/api/clients/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);

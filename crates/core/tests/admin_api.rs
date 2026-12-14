@@ -97,11 +97,15 @@ async fn api_drives_lists_clients_and_query_log() {
                 url: ads_list,
                 interval_hours: 24,
                 format: "plain".to_string(),
+                category: "ads".to_string(),
+                action: "block".to_string(),
             },
             ListSource {
                 url: trk_list,
                 interval_hours: 24,
                 format: "plain".to_string(),
+                category: "ads".to_string(),
+                action: "block".to_string(),
             },
         ];
     })

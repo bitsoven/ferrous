@@ -322,3 +322,26 @@ fn rejects_ui_dir_without_api() {
         .expect_err("ui without api");
     assert!(matches!(err, Error::Config(m) if m.contains("api_listen")));
 }
+
+#[test]
+fn guardian_defaults_and_webhook_validation() {
+    let config = parse(BASICS).expect("valid config");
+    assert_eq!(config.alert_webhook, None);
+    assert_eq!(config.alert_categories, vec!["adult", "proxy"]);
+
+    let ok = parse(&format!(
+            "{BASICS}\nalert_webhook = \"https://hooks.example/ferrous\"\nalert_categories = [\"adult\", \"gambling\"]"
+        ))
+        .expect("valid webhook config");
+    assert_eq!(ok.alert_categories, vec!["adult", "gambling"]);
+
+    let err = parse(&format!(
+        "{BASICS}\nalert_webhook = \"ftp://hooks.example\""
+    ))
+    .expect_err("bad webhook scheme");
+    assert!(matches!(err, Error::Config(m) if m.contains("alert_webhook")));
+
+    let err = parse(&format!("{BASICS}\nalert_categories = [\"bad category!\"]"))
+        .expect_err("bad category");
+    assert!(matches!(err, Error::Config(m) if m.contains("alert_categories")));
+}

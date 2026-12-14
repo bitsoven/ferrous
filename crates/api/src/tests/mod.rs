@@ -2,15 +2,17 @@ mod auth;
 mod clients;
 mod error;
 mod fake;
+mod guardian;
 mod lists;
 mod query;
 mod server;
 
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::ConnectInfo,
     http::{Method, Request, StatusCode, header},
     response::Response,
 };
@@ -65,4 +67,27 @@ pub(crate) async fn raw(app: &Router, request: Request<Body>) -> Response {
         .oneshot(request)
         .await
         .expect("router is infallible")
+}
+
+/// Like `call`, but optionally attaches TCP peer info for the ConnectInfo extractor.
+pub(crate) async fn call_with_peer(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    peer: Option<SocketAddr>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut request = builder.body(body).expect("request builds");
+    if let Some(peer) = peer {
+        request.extensions_mut().insert(ConnectInfo(peer));
+    }
+    send(app, request).await
 }

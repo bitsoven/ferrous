@@ -4,12 +4,13 @@
 //! only seed an empty database. The API mutates this store, and the filtering
 //! layer is rebuilt from it.
 
-use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+
+mod clients;
 
 use crate::error::{Error, Result};
 
@@ -26,13 +27,16 @@ CREATE TABLE IF NOT EXISTS lists (
     skipped         INTEGER NOT NULL DEFAULT 0,
     bad_regex       INTEGER NOT NULL DEFAULT 0,
     last_error      TEXT,
-    updated_unix    INTEGER
+    updated_unix    INTEGER,
+    category        TEXT NOT NULL DEFAULT 'ads',
+    action          TEXT NOT NULL DEFAULT 'block'
 );
 CREATE TABLE IF NOT EXISTS clients (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     name     TEXT NOT NULL,
     ip       TEXT NOT NULL UNIQUE,
-    enabled  INTEGER NOT NULL DEFAULT 1
+    enabled  INTEGER NOT NULL DEFAULT 1,
+    paused   INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS client_lists (
     client_id  INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -40,6 +44,8 @@ CREATE TABLE IF NOT EXISTS client_lists (
     PRIMARY KEY (client_id, list_id)
 );
 ";
+
+const LIST_COLUMNS: &str = "id, url, format, interval_hours, enabled, blocked_rules, allowed_rules, skipped, bad_regex, last_error, updated_unix, category, action";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRow {
@@ -54,6 +60,8 @@ pub struct ListRow {
     pub bad_regex: usize,
     pub last_error: Option<String>,
     pub updated_unix: Option<i64>,
+    pub category: String,
+    pub action: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +70,7 @@ pub struct ClientRow {
     pub name: String,
     pub ip: IpAddr,
     pub enabled: bool,
+    pub paused: bool,
     pub list_ids: Vec<i64>,
 }
 
@@ -71,10 +80,12 @@ pub struct SeedList {
     pub url: String,
     pub format: String,
     pub interval_hours: u64,
+    pub category: String,
+    pub action: String,
 }
 
 pub struct Store {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 impl Store {
@@ -86,12 +97,13 @@ impl Store {
         };
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL;{SCHEMA}"))
             .map_err(sql_error)?;
+        crate::guardian_store::migrate(&conn).map_err(sql_error)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -102,7 +114,7 @@ impl Store {
     pub fn lists(&self) -> Result<Vec<ListRow>> {
         let conn = self.conn();
         let mut statement = conn
-            .prepare("SELECT id, url, format, interval_hours, enabled, blocked_rules, allowed_rules, skipped, bad_regex, last_error, updated_unix FROM lists ORDER BY id")
+            .prepare(&format!("SELECT {LIST_COLUMNS} FROM lists ORDER BY id"))
             .map_err(sql_error)?;
         let rows = statement
             .query_map([], list_row)
@@ -123,7 +135,7 @@ impl Store {
     pub fn list(&self, id: i64) -> Result<Option<ListRow>> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, url, format, interval_hours, enabled, blocked_rules, allowed_rules, skipped, bad_regex, last_error, updated_unix FROM lists WHERE id = ?1",
+            &format!("SELECT {LIST_COLUMNS} FROM lists WHERE id = ?1"),
             params![id],
             list_row,
         )
@@ -131,25 +143,50 @@ impl Store {
         .map_err(sql_error)
     }
 
-    pub fn insert_list(&self, url: &str, format: &str, interval_hours: u64) -> Result<ListRow> {
+    pub fn insert_list(
+        &self,
+        url: &str,
+        format: &str,
+        interval_hours: u64,
+        category: &str,
+        action: &str,
+    ) -> Result<ListRow> {
         let interval = i64::try_from(interval_hours)
             .map_err(|_| Error::Config("interval_hours too large".into()))?;
+        let category = validate_category(category)?;
+        let action = validate_action(action)?;
         {
             let conn = self.conn();
             conn.execute(
-                "INSERT INTO lists (url, format, interval_hours) VALUES (?1, ?2, ?3)",
-                params![url, format, interval],
+                "INSERT INTO lists (url, format, interval_hours, category, action) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![url, format, interval, category, action],
             )
             .map_err(|err| conflict_or(err, format!("list already exists: {url}")))?;
         }
         let conn = self.conn();
         let id = conn.last_insert_rowid();
         conn.query_row(
-            "SELECT id, url, format, interval_hours, enabled, blocked_rules, allowed_rules, skipped, bad_regex, last_error, updated_unix FROM lists WHERE id = ?1",
+            &format!("SELECT {LIST_COLUMNS} FROM lists WHERE id = ?1"),
             params![id],
             list_row,
         )
         .map_err(sql_error)
+    }
+
+    pub fn set_list_category(&self, id: i64, category: &str) -> Result<()> {
+        let category = validate_category(category)?;
+        self.execute(
+            "UPDATE lists SET category = ?2 WHERE id = ?1",
+            params![id, category],
+        )
+    }
+
+    pub fn set_list_action(&self, id: i64, action: &str) -> Result<()> {
+        let action = validate_action(action)?;
+        self.execute(
+            "UPDATE lists SET action = ?2 WHERE id = ?1",
+            params![id, action],
+        )
     }
 
     pub fn set_list_enabled(&self, id: i64, enabled: bool) -> Result<()> {
@@ -197,153 +234,19 @@ impl Store {
         }
         let mut added = 0;
         for seed in seeds {
-            self.insert_list(&seed.url, &seed.format, seed.interval_hours)?;
+            self.insert_list(
+                &seed.url,
+                &seed.format,
+                seed.interval_hours,
+                &seed.category,
+                &seed.action,
+            )?;
             added += 1;
         }
         Ok(added)
     }
 
-    // ----------------------------------------------------------- clients ----
-
-    pub fn clients(&self) -> Result<Vec<ClientRow>> {
-        let base: Vec<(i64, String, String, bool)> = {
-            let conn = self.conn();
-            let mut statement = conn
-                .prepare("SELECT id, name, ip, enabled FROM clients ORDER BY id")
-                .map_err(sql_error)?;
-            statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get::<_, i64>(3)? != 0,
-                    ))
-                })
-                .map_err(sql_error)?
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(sql_error)?
-        };
-
-        base.into_iter()
-            .map(|(id, name, ip_text, enabled)| {
-                let ip = ip_text
-                    .parse::<IpAddr>()
-                    .map_err(|_| Error::State(format!("client {id} has invalid IP `{ip_text}`")))?;
-                Ok(ClientRow {
-                    id,
-                    name,
-                    ip,
-                    enabled,
-                    list_ids: self.client_list_ids(id)?,
-                })
-            })
-            .collect()
-    }
-
-    pub fn client(&self, id: i64) -> Result<Option<ClientRow>> {
-        Ok(self.clients()?.into_iter().find(|client| client.id == id))
-    }
-
-    pub fn insert_client(&self, name: &str, ip: IpAddr, list_ids: &[i64]) -> Result<ClientRow> {
-        self.require_lists(list_ids)?;
-        {
-            let conn = self.conn();
-            conn.execute(
-                "INSERT INTO clients (name, ip) VALUES (?1, ?2)",
-                params![name, ip.to_string()],
-            )
-            .map_err(|err| conflict_or(err, format!("client already exists for {ip}")))?;
-        }
-        let id = self.conn().last_insert_rowid();
-        for list_id in list_ids {
-            self.execute(
-                "INSERT OR IGNORE INTO client_lists (client_id, list_id) VALUES (?1, ?2)",
-                params![id, list_id],
-            )?;
-        }
-        self.client(id)?
-            .ok_or_else(|| Error::State("client disappeared after insert".into()))
-    }
-
-    pub fn set_client_name(&self, id: i64, name: &str) -> Result<()> {
-        self.execute(
-            "UPDATE clients SET name = ?2 WHERE id = ?1",
-            params![id, name],
-        )
-    }
-
-    pub fn set_client_enabled(&self, id: i64, enabled: bool) -> Result<()> {
-        self.execute(
-            "UPDATE clients SET enabled = ?2 WHERE id = ?1",
-            params![id, enabled],
-        )
-    }
-
-    pub fn set_client_lists(&self, id: i64, list_ids: &[i64]) -> Result<()> {
-        self.require_lists(list_ids)?;
-        {
-            let conn = self.conn();
-            conn.execute("DELETE FROM client_lists WHERE client_id = ?1", params![id])
-                .map_err(sql_error)?;
-        }
-        for list_id in list_ids {
-            self.execute(
-                "INSERT OR IGNORE INTO client_lists (client_id, list_id) VALUES (?1, ?2)",
-                params![id, list_id],
-            )?;
-        }
-        Ok(())
-    }
-
-    pub fn delete_client(&self, id: i64) -> Result<()> {
-        self.execute("DELETE FROM clients WHERE id = ?1", params![id])
-    }
-
-    /// Enabled clients that have at least one assigned list, by IP.
-    pub fn client_scopes(&self) -> Result<HashMap<IpAddr, Vec<i64>>> {
-        let mut scopes = HashMap::new();
-        for client in self.clients()? {
-            if client.enabled && !client.list_ids.is_empty() {
-                scopes.insert(client.ip, client.list_ids);
-            }
-        }
-        Ok(scopes)
-    }
-
-    pub fn count_clients(&self) -> Result<usize> {
-        let conn = self.conn();
-        conn.query_row("SELECT count(*) FROM clients", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .map(|count| count as usize)
-        .map_err(sql_error)
-    }
-
-    fn require_lists(&self, list_ids: &[i64]) -> Result<()> {
-        for list_id in list_ids {
-            if self.list(*list_id)?.is_none() {
-                return Err(Error::Config(format!(
-                    "client references unknown list {list_id}"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    fn client_list_ids(&self, client_id: i64) -> Result<Vec<i64>> {
-        let conn = self.conn();
-        let mut statement = conn
-            .prepare("SELECT list_id FROM client_lists WHERE client_id = ?1 ORDER BY list_id")
-            .map_err(sql_error)?;
-        statement
-            .query_map(params![client_id], |row| row.get::<_, i64>(0))
-            .map_err(sql_error)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(sql_error)
-    }
-
-    fn execute(&self, sql: &str, params: impl rusqlite::Params) -> Result<()> {
+    pub(crate) fn execute(&self, sql: &str, params: impl rusqlite::Params) -> Result<()> {
         let conn = self.conn();
         let changed = conn.execute(sql, params).map_err(sql_error)?;
         if changed == 0 {
@@ -366,14 +269,44 @@ fn list_row(row: &Row<'_>) -> rusqlite::Result<ListRow> {
         bad_regex: row.get::<_, i64>(8)? as usize,
         last_error: row.get(9)?,
         updated_unix: row.get(10)?,
+        category: row.get(11)?,
+        action: row.get(12)?,
     })
 }
 
-fn sql_error(err: rusqlite::Error) -> Error {
+/// Lowercases and validates a list category (`ads`, `social`, `adult`, ...).
+pub(crate) fn validate_category(raw: &str) -> Result<String> {
+    let category = raw.trim().to_ascii_lowercase();
+    let valid = !category.is_empty()
+        && category.len() <= 32
+        && category
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if valid {
+        Ok(category)
+    } else {
+        Err(Error::Config(format!(
+            "invalid category `{raw}`: use 1-32 characters of a-z, 0-9, - or _"
+        )))
+    }
+}
+
+/// `block` lists block matches; `track` lists only classify traffic for quotas.
+pub(crate) fn validate_action(raw: &str) -> Result<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "block" => Ok("block".to_string()),
+        "track" => Ok("track".to_string()),
+        other => Err(Error::Config(format!(
+            "invalid action `{other}`: expected block or track"
+        ))),
+    }
+}
+
+pub(crate) fn sql_error(err: rusqlite::Error) -> Error {
     Error::State(err.to_string())
 }
 
-fn conflict_or(err: rusqlite::Error, message: String) -> Error {
+pub(crate) fn conflict_or(err: rusqlite::Error, message: String) -> Error {
     match &err {
         rusqlite::Error::SqliteFailure(code, _) if code.code == ErrorCode::ConstraintViolation => {
             Error::Conflict(message)
@@ -382,7 +315,7 @@ fn conflict_or(err: rusqlite::Error, message: String) -> Error {
     }
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)

@@ -62,13 +62,20 @@ async fn lists_crud_roundtrip() {
         &app,
         Method::PATCH,
         &format!("/api/lists/{id}"),
-        Some(json!({ "enabled": false, "intervalHours": 6 })),
+        Some(json!({
+            "enabled": false,
+            "intervalHours": 6,
+            "category": "privacy",
+            "action": "allow"
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(patched["id"], id);
     assert_eq!(patched["enabled"], false);
     assert_eq!(patched["intervalHours"], 6);
+    assert_eq!(patched["category"], "privacy");
+    assert_eq!(patched["action"], "allow");
 
     let (status, refreshed) = call(
         &app,
@@ -104,6 +111,8 @@ async fn add_list_applies_defaults() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(created["format"], "hosts");
     assert_eq!(created["intervalHours"], 24);
+    assert_eq!(created["category"], "general");
+    assert_eq!(created["action"], "block");
 }
 
 #[tokio::test]

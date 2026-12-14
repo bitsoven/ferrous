@@ -5,6 +5,7 @@ mod auth;
 mod backend;
 mod dto;
 mod error;
+mod guardian;
 mod handlers;
 mod server;
 
@@ -13,8 +14,9 @@ mod tests;
 
 pub use backend::Backend;
 pub use dto::{
-    ClientPatch, ClientView, CountItem, DayStat, ListPatch, ListView, NewClient, NewList,
-    QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView,
+    ClientPatch, ClientView, CountItem, DayStat, GuardianPatch, GuardianView, ListPatch, ListView,
+    NewClient, NewList, NewQuota, NewTimeRequest, QueryEntry, QueryLogPage, QueryLogQuery,
+    QuotaPatch, QuotaView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};

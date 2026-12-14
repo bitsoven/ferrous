@@ -23,6 +23,8 @@ pub struct ListView {
     pub id: i64,
     pub url: String,
     pub format: String,
+    pub category: String,
+    pub action: String,
     pub interval_hours: u64,
     pub enabled: bool,
     pub blocked_rules: usize,
@@ -39,6 +41,8 @@ pub struct NewList {
     pub url: String,
     pub format: Option<String>,
     pub interval_hours: Option<u64>,
+    pub category: Option<String>,
+    pub action: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +50,8 @@ pub struct NewList {
 pub struct ListPatch {
     pub enabled: Option<bool>,
     pub interval_hours: Option<u64>,
+    pub category: Option<String>,
+    pub action: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +62,8 @@ pub struct ClientView {
     pub ip: String,
     pub enabled: bool,
     pub list_ids: Vec<i64>,
+    pub paused: bool,
+    pub quotas: Vec<QuotaView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +80,7 @@ pub struct ClientPatch {
     pub name: Option<String>,
     pub enabled: Option<bool>,
     pub list_ids: Option<Vec<i64>>,
+    pub paused: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +109,8 @@ pub struct QueryEntry {
     pub rcode: u16,
     pub blocked: bool,
     pub latency_us: u64,
+    pub category: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,4 +140,69 @@ pub struct DayStat {
 pub struct CountItem {
     pub key: String,
     pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaView {
+    pub id: i64,
+    pub category: String,
+    pub minutes: u32,
+    pub days_mask: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewQuota {
+    pub category: String,
+    pub minutes: u32,
+    pub days_mask: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaPatch {
+    pub minutes: Option<u32>,
+    pub days_mask: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardianView {
+    pub household_paused: bool,
+    pub alert_categories: Vec<String>,
+    pub alert_webhook_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardianPatch {
+    pub household_paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeRequestView {
+    pub id: i64,
+    pub client_id: i64,
+    pub client_name: String,
+    pub client_ip: String,
+    pub category: String,
+    pub minutes: u32,
+    pub status: String,
+    pub created_unix: i64,
+    pub decided_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTimeRequest {
+    pub category: String,
+    pub minutes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeRequestQuery {
+    pub status: Option<String>,
 }

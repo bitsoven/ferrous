@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 
 use crate::{
-    ApiError, ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList, QueryLogPage,
-    QueryLogQuery, StatsQuery, StatsView, StatusView,
+    ApiError, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
+    NewList, NewQuota, NewTimeRequest, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -20,4 +21,23 @@ pub trait Backend: Send + Sync + 'static {
     async fn delete_client(&self, id: i64) -> Result<(), ApiError>;
     async fn query_log(&self, query: QueryLogQuery) -> Result<QueryLogPage, ApiError>;
     async fn stats(&self, query: StatsQuery) -> Result<StatsView, ApiError>;
+    async fn guardian(&self) -> Result<GuardianView, ApiError>;
+    async fn set_guardian(&self, patch: GuardianPatch) -> Result<GuardianView, ApiError>;
+    async fn add_quota(&self, client_id: i64, new: NewQuota) -> Result<QuotaView, ApiError>;
+    async fn patch_quota(&self, id: i64, patch: QuotaPatch) -> Result<QuotaView, ApiError>;
+    async fn delete_quota(&self, id: i64) -> Result<(), ApiError>;
+    async fn time_requests(
+        &self,
+        query: TimeRequestQuery,
+    ) -> Result<Vec<TimeRequestView>, ApiError>;
+    async fn decide_time_request(
+        &self,
+        id: i64,
+        approve: bool,
+    ) -> Result<TimeRequestView, ApiError>;
+    async fn create_time_request(
+        &self,
+        client_ip: String,
+        new: NewTimeRequest,
+    ) -> Result<TimeRequestView, ApiError>;
 }

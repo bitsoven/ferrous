@@ -12,8 +12,14 @@
   let url = $state('');
   let format = $state('');
   let interval = $state('');
+  let category = $state('');
+  let action = $state('block');
   let formError = $state('');
   let adding = $state(false);
+
+  let editId = $state(null);
+  let editCategory = $state('');
+  let editAction = $state('block');
 
   async function load() {
     loading = true;
@@ -45,7 +51,7 @@
       formError = 'URL is required.';
       return;
     }
-    const body = { url: trimmedUrl };
+    const body = { url: trimmedUrl, action };
     if (format.trim()) body.format = format.trim();
     if (interval !== '') {
       const hours = Number(interval);
@@ -55,12 +61,15 @@
       }
       body.intervalHours = hours;
     }
+    if (category.trim()) body.category = category.trim();
     adding = true;
     try {
       await api.addList(body);
       url = '';
       format = '';
       interval = '';
+      category = '';
+      action = 'block';
       await load();
     } catch (e) {
       formError = e.message;
@@ -80,6 +89,37 @@
       if (updated && updated.id !== undefined) replaceRow(updated, list.id);
     } catch (e) {
       lists = lists.map((l) => (l.id === list.id ? { ...l, enabled: list.enabled } : l));
+      rowErrors = { ...rowErrors, [list.id]: e.message };
+    } finally {
+      busy = { ...busy, [list.id]: '' };
+    }
+  }
+
+  function startEdit(list) {
+    editId = list.id;
+    editCategory = list.category || 'ads';
+    editAction = list.action || 'block';
+    rowErrors = { ...rowErrors, [list.id]: '' };
+  }
+
+  function cancelEdit() {
+    editId = null;
+  }
+
+  async function saveEdit(list) {
+    rowErrors = { ...rowErrors, [list.id]: '' };
+    const cat = editCategory.trim();
+    if (!cat) {
+      rowErrors = { ...rowErrors, [list.id]: 'Category is required.' };
+      return;
+    }
+    busy = { ...busy, [list.id]: 'save' };
+    try {
+      const updated = await api.updateList(list.id, { category: cat, action: editAction });
+      if (updated && updated.id !== undefined) replaceRow(updated, list.id);
+      else lists = lists.map((l) => (l.id === list.id ? { ...l, category: cat, action: editAction } : l));
+      if (editId === list.id) editId = null;
+    } catch (e) {
       rowErrors = { ...rowErrors, [list.id]: e.message };
     } finally {
       busy = { ...busy, [list.id]: '' };
@@ -107,6 +147,7 @@
     try {
       await api.deleteList(list.id);
       lists = lists.filter((l) => l.id !== list.id);
+      if (editId === list.id) editId = null;
     } catch (e) {
       rowErrors = { ...rowErrors, [list.id]: e.message };
       busy = { ...busy, [list.id]: '' };
@@ -145,10 +186,24 @@
         <span>Interval hours (optional)</span>
         <input type="number" name="intervalHours" min="1" step="1" placeholder="default" bind:value={interval} />
       </label>
+      <label class="field narrow">
+        <span>Category</span>
+        <input type="text" name="category" placeholder="ads" bind:value={category} />
+      </label>
+      <label class="field narrow">
+        <span>Action</span>
+        <select name="action" bind:value={action}>
+          <option value="block">Block</option>
+          <option value="track">Track</option>
+        </select>
+      </label>
       <button type="submit" class="btn btn-primary" disabled={adding}>
         {adding ? 'Adding…' : 'Add list'}
       </button>
     </form>
+    <p class="small muted" style="margin-top: 0.6rem">
+      Track lists never block; they classify traffic for quotas.
+    </p>
     {#if formError}
       <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{formError}</div>
     {/if}
@@ -165,10 +220,12 @@
       <p class="empty">No blocklists yet. Add a subscription above to start blocking.</p>
     {:else}
       <div class="table-wrap">
-        <table class="wide" style="min-width: 780px">
+        <table class="wide" style="min-width: 1040px">
           <thead>
             <tr>
               <th>URL</th>
+              <th>Category</th>
+              <th>Action</th>
               <th>Format</th>
               <th class="num">Interval</th>
               <th>Enabled</th>
@@ -180,6 +237,7 @@
           </thead>
           <tbody>
             {#each lists as l (l.id)}
+              {@const editing = editId === l.id}
               <tr>
                 <td class="break" style="min-width: 14rem">
                   {l.url}
@@ -187,6 +245,30 @@
                     <div class="alert alert-error small" role="alert" style="margin-top: 0.4rem">
                       {rowErrors[l.id]}
                     </div>
+                  {/if}
+                </td>
+                <td>
+                  {#if editing}
+                    <input
+                      type="text"
+                      style="width: 7.5rem"
+                      aria-label={`Category for ${l.url}`}
+                      bind:value={editCategory}
+                    />
+                  {:else}
+                    <span class="chip">{l.category || 'ads'}</span>
+                  {/if}
+                </td>
+                <td>
+                  {#if editing}
+                    <select aria-label={`Action for ${l.url}`} bind:value={editAction}>
+                      <option value="block">Block</option>
+                      <option value="track">Track</option>
+                    </select>
+                  {:else}
+                    <span class="badge {l.action === 'track' ? 'badge-muted' : 'badge-blocked'}">
+                      {l.action === 'track' ? 'Track' : 'Block'}
+                    </span>
                   {/if}
                 </td>
                 <td class="nowrap">{l.format || '—'}</td>
@@ -220,24 +302,47 @@
                   {l.updatedUnix ? fmtTime(l.updatedUnix) : 'Never'}
                 </td>
                 <td>
-                  <div class="btn-row">
-                    <button
-                      class="btn btn-sm"
-                      disabled={Boolean(busy[l.id])}
-                      aria-label={`Refresh ${l.url} now`}
-                      onclick={() => refresh(l)}
-                    >
-                      {busy[l.id] === 'refresh' ? 'Refreshing…' : 'Refresh'}
-                    </button>
-                    <button
-                      class="btn btn-sm btn-danger"
-                      disabled={Boolean(busy[l.id])}
-                      aria-label={`Delete list ${l.url}`}
-                      onclick={() => remove(l)}
-                    >
-                      Delete
-                    </button>
-                  </div>
+                  {#if editing}
+                    <div class="btn-row">
+                      <button
+                        class="btn btn-sm btn-primary"
+                        disabled={Boolean(busy[l.id])}
+                        onclick={() => saveEdit(l)}
+                      >
+                        {busy[l.id] === 'save' ? 'Saving…' : 'Save'}
+                      </button>
+                      <button class="btn btn-sm" disabled={Boolean(busy[l.id])} onclick={cancelEdit}>
+                        Cancel
+                      </button>
+                    </div>
+                  {:else}
+                    <div class="btn-row">
+                      <button
+                        class="btn btn-sm"
+                        disabled={Boolean(busy[l.id])}
+                        aria-label={`Edit category and action for ${l.url}`}
+                        onclick={() => startEdit(l)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        class="btn btn-sm"
+                        disabled={Boolean(busy[l.id])}
+                        aria-label={`Refresh ${l.url} now`}
+                        onclick={() => refresh(l)}
+                      >
+                        {busy[l.id] === 'refresh' ? 'Refreshing…' : 'Refresh'}
+                      </button>
+                      <button
+                        class="btn btn-sm btn-danger"
+                        disabled={Boolean(busy[l.id])}
+                        aria-label={`Delete list ${l.url}`}
+                        onclick={() => remove(l)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  {/if}
                 </td>
               </tr>
             {/each}

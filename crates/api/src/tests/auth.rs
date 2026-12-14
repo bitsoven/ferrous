@@ -111,6 +111,26 @@ async fn every_api_route_requires_token() {
         (Method::DELETE, "/api/clients/1", None),
         (Method::GET, "/api/querylog", None),
         (Method::GET, "/api/stats", None),
+        (Method::GET, "/api/guardian", None),
+        (
+            Method::PATCH,
+            "/api/guardian",
+            Some(json!({ "householdPaused": true })),
+        ),
+        (
+            Method::POST,
+            "/api/clients/1/quotas",
+            Some(json!({ "category": "gaming", "minutes": 60, "daysMask": 31 })),
+        ),
+        (
+            Method::PATCH,
+            "/api/quotas/1",
+            Some(json!({ "minutes": 30 })),
+        ),
+        (Method::DELETE, "/api/quotas/1", None),
+        (Method::GET, "/api/time-requests", None),
+        (Method::POST, "/api/time-requests/1/approve", None),
+        (Method::POST, "/api/time-requests/1/deny", None),
     ];
     for (method, uri, body) in cases {
         let (status, response) = send(&app, build_request(method, uri, body, None)).await;

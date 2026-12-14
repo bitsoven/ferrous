@@ -110,6 +110,18 @@ pub struct Config {
     /// Directory containing the built UI (`index.html` + assets) to serve at `/`.
     #[serde(default)]
     pub ui_dir: Option<PathBuf>,
+
+    /// Webhook URL for Guardian attempt alerts and time-request notifications.
+    #[serde(default)]
+    pub alert_webhook: Option<String>,
+
+    /// Blocked-list categories whose repeated attempts raise an alert.
+    #[serde(default = "default_alert_categories")]
+    pub alert_categories: Vec<String>,
+}
+
+fn default_alert_categories() -> Vec<String> {
+    vec!["adult".to_string(), "proxy".to_string()]
 }
 
 fn default_cache_capacity() -> usize {
@@ -148,6 +160,8 @@ impl Default for Config {
             api_listen: None,
             api_token: None,
             ui_dir: None,
+            alert_webhook: None,
+            alert_categories: default_alert_categories(),
         }
     }
 }
@@ -164,6 +178,20 @@ pub struct ListSource {
     /// `auto` (default), `hosts`, `abp`, or `plain`.
     #[serde(default = "default_format")]
     pub format: String,
+    /// Category used for quotas and alerts (default `ads`).
+    #[serde(default = "default_list_category")]
+    pub category: String,
+    /// `block` (default) or `track` (classify only, for quotas).
+    #[serde(default = "default_list_action")]
+    pub action: String,
+}
+
+fn default_list_category() -> String {
+    "ads".to_string()
+}
+
+fn default_list_action() -> String {
+    "block".to_string()
 }
 
 fn default_interval_hours() -> u64 {
@@ -200,6 +228,10 @@ impl Config {
                 return Err(Error::Config("list url must not be empty".into()));
             }
             ferrous_blocklist::Format::parse_name(&source.format)
+                .map_err(|err| Error::Config(format!("list `{}`: {err}", source.url)))?;
+            crate::state::validate_category(&source.category)
+                .map_err(|err| Error::Config(format!("list `{}`: {err}", source.url)))?;
+            crate::state::validate_action(&source.action)
                 .map_err(|err| Error::Config(format!("list `{}`: {err}", source.url)))?;
         }
         if !(1..=365).contains(&self.query_log_retention_days) {
@@ -244,6 +276,18 @@ impl Config {
                 "ui_dir `{}` does not contain index.html",
                 dir.display()
             )));
+        }
+        if let Some(url) = &self.alert_webhook
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(Error::Config(
+                "alert_webhook must be an http:// or https:// URL".into(),
+            ));
+        }
+        for category in &self.alert_categories {
+            crate::state::validate_category(category).map_err(|_| {
+                Error::Config(format!("alert_categories: invalid category `{category}`"))
+            })?;
         }
         Ok(())
     }

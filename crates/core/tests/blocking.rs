@@ -22,6 +22,8 @@ fn list_source(path: String) -> ListSource {
         url: path,
         interval_hours: 1,
         format: "auto".to_string(),
+        category: "ads".to_string(),
+        action: "block".to_string(),
     }
 }
 

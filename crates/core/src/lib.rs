@@ -1,7 +1,8 @@
 //! Ferrous DNS engine.
 //!
-//! Phases 0–3: serving, forwarding, blocklist filtering, cache, query log,
-//! encrypted transport, and the persistent admin state behind the REST API.
+//! Phases 0–4: serving, forwarding, blocklist filtering, cache, query log,
+//! encrypted transport, persistent admin state behind the REST API, and
+//! Guardian Mode (pauses, usage quotas, time requests, attempt alerts).
 
 mod backend;
 mod cache;
@@ -9,10 +10,13 @@ pub mod config;
 mod endpoint;
 pub mod error;
 mod filter;
+mod guardian;
+mod guardian_store;
 mod listeners;
 mod lists;
 mod logquery;
 mod querylog;
+mod reply;
 mod server;
 mod source;
 mod state;

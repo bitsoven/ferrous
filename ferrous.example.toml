@@ -60,3 +60,13 @@ cache_capacity = 10000
 # A non-loopback api_listen requires api_token.
 # api_token = "replace-with-a-long-random-token"
 # ui_dir = "ui/dist"
+
+# Guardian Mode (Phase 4). Give lists a category (default "ads") and an action:
+# "block" blocks matches; "track" never blocks, it only classifies traffic into
+# its category so per-client quotas can meter it (e.g. a "social" domains list).
+# Quotas, pauses and time requests are managed from the Guardian/Clients tabs.
+#
+# Webhook for repeated blocked attempts in alert_categories and for time-request
+# notifications (parents' push endpoint).
+# alert_webhook = "https://hooks.example/ferrous"
+# alert_categories = ["adult", "proxy"]

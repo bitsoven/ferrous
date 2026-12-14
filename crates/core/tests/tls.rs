@@ -109,6 +109,8 @@ async fn serves_dns_over_tls() {
             url: list.to_string_lossy().into_owned(),
             interval_hours: 1,
             format: "plain".to_string(),
+            category: "ads".to_string(),
+            action: "block".to_string(),
         });
     })
     .await;

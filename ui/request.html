@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Ferrous — Ask for more screen time</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b45309'/%3E%3Ctext x='16' y='23' font-family='system-ui,sans-serif' font-size='20' font-weight='700' text-anchor='middle' fill='%23fff'%3EF%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <main class="request-shell">
+      <header class="brand" style="margin-bottom: 1rem">
+        <strong>Ferrous</strong>
+        <span class="small muted">Screen time request</span>
+      </header>
+
+      <section class="card stack" aria-labelledby="req-title">
+        <div>
+          <h2 id="req-title">Ask for more screen time</h2>
+          <p class="small muted" style="margin-top: 0.35rem">
+            Send a request to your parent's dashboard. They will approve or deny it there.
+          </p>
+        </div>
+
+        <form id="request-form" class="stack" style="gap: 0.85rem" novalidate>
+          <label class="field">
+            <span>Category</span>
+            <input
+              type="text"
+              id="category"
+              name="category"
+              placeholder="e.g. social"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            />
+          </label>
+
+          <label class="field">
+            <span>Minutes</span>
+            <input
+              type="number"
+              id="minutes"
+              name="minutes"
+              min="5"
+              max="120"
+              step="1"
+              value="30"
+              inputmode="numeric"
+              required
+            />
+          </label>
+
+          <div class="seg" role="group" aria-label="Minute presets" style="align-self: flex-start">
+            <button type="button" data-minutes="15" aria-pressed="false">15 min</button>
+            <button type="button" data-minutes="30" aria-pressed="true">30 min</button>
+            <button type="button" data-minutes="60" aria-pressed="false">60 min</button>
+          </div>
+
+          <p id="request-status" class="alert" role="status" aria-live="polite" hidden></p>
+
+          <button type="submit" id="submit-btn" class="btn btn-primary">Send request</button>
+        </form>
+      </section>
+    </main>
+    <script type="module" src="/src/request.js"></script>
+  </body>
+</html>
