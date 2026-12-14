@@ -237,3 +237,10 @@ warnings instead of being dropped silently.
 
 Upstream DoQ, DHCP, and WireGuard full-tunnel (exit-node) mode. Each arrives with
 its own phase (RULES §6).
+
+## License
+
+Ferrous is licensed under the **GNU General Public License v3.0 only**
+(`GPL-3.0-only`); see [LICENSE](LICENSE). GPL-2.0-only was not an option here
+because several dependencies (tokio, axum, reqwest) are Apache-2.0, which is
+incompatible with GPLv2. Dependencies keep their own licenses.

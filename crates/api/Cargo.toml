@@ -1,5 +1,6 @@
 [package]
 name = "ferrous-api"
+license.workspace = true
 description = "REST API and static UI serving for Ferrous"
 version = "0.0.0"
 edition = "2024"

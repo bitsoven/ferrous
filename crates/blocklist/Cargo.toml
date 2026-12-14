@@ -3,6 +3,7 @@ name = "ferrous-blocklist"
 description = "Blocklist parsing and domain matching for Ferrous"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 regex.workspace = true

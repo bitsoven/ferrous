@@ -3,6 +3,7 @@ name = "ferrous"
 description = "Ferrous command-line entry point"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "ferrous"

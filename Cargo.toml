@@ -5,6 +5,7 @@ members = ["crates/core", "crates/cli", "crates/blocklist", "crates/api"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 ferrous-core = { path = "crates/core" }
