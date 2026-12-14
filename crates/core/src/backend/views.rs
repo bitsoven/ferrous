@@ -4,7 +4,7 @@ use ferrous_api::{ApiError, ClientView, CountItem, DayStat, ListView};
 
 use super::ApiBackend;
 use crate::error::Error;
-use crate::logquery::{CountStat, LogFilter};
+use crate::logquery::CountStat;
 use crate::state::{ClientRow, ListRow};
 
 impl ApiBackend {
@@ -20,20 +20,7 @@ impl ApiBackend {
         let Some(reader) = &self.log else {
             return Ok((0, 0));
         };
-        let (total, _) = reader
-            .page(&LogFilter {
-                limit: 1,
-                ..LogFilter::default()
-            })
-            .map_err(api)?;
-        let (blocked, _) = reader
-            .page(&LogFilter {
-                limit: 1,
-                blocked_only: true,
-                ..LogFilter::default()
-            })
-            .map_err(api)?;
-        Ok((total, blocked))
+        reader.totals().map_err(api)
     }
 }
 

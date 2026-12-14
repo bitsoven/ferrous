@@ -61,9 +61,9 @@ fn decode_hex(text: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut key = [0u8; 32];
-    for (dst, pair) in key.iter_mut().zip(bytes.chunks_exact(2)) {
-        let hi = (pair[0] as char).to_digit(16)?;
-        let lo = (pair[1] as char).to_digit(16)?;
+    for (index, dst) in key.iter_mut().enumerate() {
+        let hi = (bytes[2 * index] as char).to_digit(16)?;
+        let lo = (bytes[2 * index + 1] as char).to_digit(16)?;
         *dst = ((hi << 4) | lo) as u8;
     }
     Some(key)

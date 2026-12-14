@@ -1,0 +1,6 @@
+# Shared toolchain so rust-analyzer, cargo and CI agree.
+# 1.100+ is required by the bundled rust-analyzer in current editors; the code
+# itself builds on 1.88+ (hickory-dns 0.26 MSRV).
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy", "rust-analyzer"]
