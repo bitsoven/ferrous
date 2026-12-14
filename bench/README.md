@@ -45,12 +45,11 @@ Every candidate must run with:
   `filtering.filtering_enabled=false`. If a later test adds filtering, every
   candidate must load the exact same list content and finish list loading before
   measurement. Do not mix a no-filter row and a filtered row in one table.
-- **Caching off for all three.** Ferrous Phase 0 is a forwarding-only engine with no
-  cache, so the like-for-like baseline is everyone uncached: Pi-hole
-  `dns.cache.size 0`, AdGuard Home `cache_enabled: false`. Comparing an uncached
-  forwarder against a cached resolver measures the cache, not the forwarding path.
-  When Ferrous gets a cache (Phase 2), add a separate cached-on table for all three
-  — never mix the two in one table.
+- **The same cache setting for all three.** Ferrous has a response cache in
+  Phase 2 (`cache_capacity`, default 10,000 entries; `0` disables it). Disable it
+  on all three for the plain-forwarding baseline, or enable it on all three and
+  state the sizes in the results table. Never compare a cached candidate against
+  an uncached one, and never mix cached and uncached rows in one table.
 - **No rate limiting** for any candidate. Pi-hole FTL defaults to 1000 queries per
   60 seconds per client and AdGuard Home defaults to 20 qps; leaving either on
   measures the rate limiter, not DNS resolution. Disable both explicitly below.
@@ -139,6 +138,7 @@ BIN="$HOME/Ferrous/target/release/ferrous"
 cat >"$RESULTS/ferrous.toml" <<EOF
 listen = ["127.0.0.1:5353"]
 upstream = ["$UPSTREAM:53"]
+cache_capacity = 0          # uncached baseline; drop this line for cached runs
 EOF
 "$BIN" --config "$RESULTS/ferrous.toml" \
   >"$RESULTS/ferrous.log" 2>&1 &

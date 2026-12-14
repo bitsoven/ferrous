@@ -3,6 +3,8 @@
 #![allow(dead_code)]
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use ferrous_core::Config;
@@ -29,9 +31,22 @@ pub fn query_bytes(id: u16, name: &str, qtype: RecordType) -> Vec<u8> {
 
 /// Upstream that answers A queries with `UPSTREAM_A` and ignores junk.
 pub fn spawn_sink_upstream() -> SocketAddr {
+    spawn_counting_sink_upstream().0
+}
+
+/// Like [`spawn_sink_upstream`], also returning a counter of valid queries it
+/// answered, so tests can assert that cache hits never reach the upstream.
+pub fn spawn_counting_sink_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+    spawn_counting_sink(60)
+}
+
+/// Counting sink with a configurable answer TTL.
+pub fn spawn_counting_sink(ttl: u32) -> (SocketAddr, Arc<AtomicUsize>) {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("sink bind");
     let addr = socket.local_addr().expect("sink addr");
     socket.set_nonblocking(true).expect("nonblocking");
+    let answered = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&answered);
 
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Runtime::new().expect("sink runtime");
@@ -45,23 +60,24 @@ pub fn spawn_sink_upstream() -> SocketAddr {
                 let Ok(request) = Message::from_vec(&buffer[..read]) else {
                     continue;
                 };
-                let response = sink_reply(&request);
+                counter.fetch_add(1, Ordering::Relaxed);
+                let response = sink_reply(&request, ttl);
                 socket.send_to(&response, peer).await.expect("sink send");
             }
         });
     });
 
-    addr
+    (addr, answered)
 }
 
-fn sink_reply(request: &Message) -> Vec<u8> {
+fn sink_reply(request: &Message, ttl: u32) -> Vec<u8> {
     let mut response = Message::response(request.metadata.id, request.metadata.op_code);
     response.metadata.recursion_available = true;
     response.metadata.response_code = ResponseCode::NoError;
     if let Some(query) = request.queries.first()
         && query.query_type() == RecordType::A
     {
-        let record = Record::from_rdata(query.name().clone(), 60, RData::A(A(UPSTREAM_A)));
+        let record = Record::from_rdata(query.name().clone(), ttl, RData::A(A(UPSTREAM_A)));
         response.add_answer(record);
     }
     response.to_vec().expect("sink encodes")

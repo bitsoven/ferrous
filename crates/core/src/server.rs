@@ -5,7 +5,8 @@
 
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ferrous_blocklist::Verdict;
@@ -15,14 +16,16 @@ use hickory_server::proto::op::{
     Header, HeaderCounts, LowerQuery, Message, MessageType, Metadata, ResponseCode,
 };
 use hickory_server::proto::rr::rdata::{A, AAAA};
-use hickory_server::proto::rr::{RData, Record, RecordType};
+use hickory_server::proto::rr::{DNSClass, RData, Record, RecordType};
 use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseInfo};
 use hickory_server::zone_handler::MessageResponseBuilder;
 use tracing::{error, info, warn};
 
+use crate::cache::{Cache, Key};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::lists::{self, Filter};
+use crate::querylog::{Entry as LogEntry, QueryLog};
 use crate::upstream;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
@@ -42,9 +45,13 @@ where
     F: Future<Output = ()> + Send,
 {
     let filter = lists::start(&config).await?;
+    let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
+    let query_log = start_query_log(&config)?;
     let forwarder = Forwarder {
         upstreams: config.upstream.clone(),
         filter,
+        cache: Arc::clone(&cache),
+        query_log: query_log.clone(),
     };
     let mut server = Server::new(forwarder);
 
@@ -54,17 +61,74 @@ where
         server.register_listener(tcp, TCP_REQUEST_TIMEOUT, RESPONSE_BUFFER_SIZE);
         info!(%addr, "listening for DNS");
     }
+    {
+        let cache_state = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        info!(
+            capacity = cache_state.capacity(),
+            entries = cache_state.len(),
+            "response cache ready"
+        );
+    }
 
     let token = server.shutdown_token().clone();
+    let mut cancelled = false;
     tokio::select! {
-        result = server.block_until_done() => result.map_err(Error::from)?,
+        result = server.block_until_done() => result?,
         () = shutdown => {
             info!("shutting down");
             token.cancel();
+            cancelled = true;
         }
+    }
+    if cancelled {
+        server.block_until_done().await?;
+    }
+
+    // Dropping the server releases the handler's Arcs, so the cache and the log
+    // writer can be flushed rather than abandoned.
+    drop(server);
+    log_cache_stats(&cache);
+    if let Some(log) = query_log
+        && let Ok(log) = Arc::try_unwrap(log)
+    {
+        info!(dropped = log.dropped(), "stopping query log");
+        log.shutdown();
     }
 
     Ok(())
+}
+
+fn start_query_log(config: &Config) -> Result<Option<Arc<QueryLog>>> {
+    let Some(path) = &config.query_log else {
+        return Ok(None);
+    };
+    let log = QueryLog::start(path, config.query_log_retention_days)
+        .map_err(|err| Error::QueryLog(err.to_string()))?;
+    info!(
+        path = %path.display(),
+        retention_days = config.query_log_retention_days,
+        "query log enabled"
+    );
+    Ok(Some(Arc::new(log)))
+}
+
+fn log_cache_stats(cache: &Mutex<Cache>) {
+    let cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stats = cache.stats();
+    info!(
+        entries = cache.len(),
+        hits = stats.hits,
+        misses = stats.misses,
+        inserts = stats.inserts,
+        evictions = stats.evictions,
+        expired = stats.expired,
+        rejected = stats.rejected,
+        "response cache stats"
+    );
 }
 
 async fn bind(addr: SocketAddr) -> Result<(tokio::net::UdpSocket, tokio::net::TcpListener)> {
@@ -86,6 +150,52 @@ async fn bind_pair(
 struct Forwarder {
     upstreams: Vec<SocketAddr>,
     filter: Filter,
+    cache: Arc<Mutex<Cache>>,
+    query_log: Option<Arc<QueryLog>>,
+}
+
+/// One question's cache key and identity, when the request has exactly one IN
+/// question. Anything else skips cache, filtering by name and logging.
+struct QueryMeta {
+    name: String,
+    qtype: RecordType,
+    key: Key,
+}
+
+fn query_meta(request: &Request) -> Option<QueryMeta> {
+    let queries = request.queries.queries();
+    if queries.len() != 1 {
+        return None;
+    }
+    let query = &queries[0];
+    if query.query_class() != DNSClass::IN {
+        return None;
+    }
+
+    let name = query
+        .name()
+        .to_string()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let qtype = query.query_type();
+    let dnssec_ok = request
+        .edns
+        .as_ref()
+        .is_some_and(|edns| edns.flags().dnssec_ok);
+    let key = Key::from_request_parts(
+        &name,
+        u16::from(qtype),
+        dnssec_ok,
+        request.metadata.checking_disabled,
+    );
+
+    Some(QueryMeta { name, qtype, key })
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
 impl Forwarder {
@@ -117,19 +227,80 @@ impl RequestHandler for Forwarder {
         request: &Request,
         mut response_handle: R,
     ) -> ResponseInfo {
-        if let Some(name) = query_name(request)
-            && self.filter.verdict(&name) == Verdict::Blocked
+        let started = Instant::now();
+        let meta = query_meta(request);
+        let (info, blocked) = self
+            .answer(request, &mut response_handle, meta.as_ref())
+            .await;
+
+        if let (Some(log), Some(meta)) = (&self.query_log, &meta) {
+            log.log(LogEntry {
+                ts_unix: unix_now(),
+                client: request.src().ip().to_string(),
+                name: meta.name.clone(),
+                qtype: u16::from(meta.qtype),
+                rcode: u16::from(info.response_code),
+                blocked,
+                latency_us: started.elapsed().as_micros() as u64,
+            });
+        }
+        info
+    }
+}
+
+impl Forwarder {
+    /// Filter, then cache, then upstream. Block decisions deliberately precede
+    /// the cache so a changed list takes effect immediately.
+    async fn answer<R: ResponseHandler>(
+        &self,
+        request: &Request,
+        response_handle: &mut R,
+        meta: Option<&QueryMeta>,
+    ) -> (ResponseInfo, bool) {
+        if let Some(meta) = meta
+            && self.filter.verdict(&meta.name) == Verdict::Blocked
         {
-            return send_blocked(request, &mut response_handle).await;
+            return (send_blocked(request, response_handle).await, true);
+        }
+
+        if let Some(meta) = meta
+            && let Some(mut cached) = self.cache_lookup(&meta.key)
+        {
+            cached.metadata.id = request.metadata.id;
+            return (send_relayed(request, cached, response_handle).await, false);
         }
 
         match self.resolve(request).await {
-            Ok(message) => send_relayed(request, message, &mut response_handle).await,
+            Ok(message) => {
+                if let Some(meta) = meta {
+                    self.cache_store(&meta.key, &message);
+                }
+                (send_relayed(request, message, response_handle).await, false)
+            }
             Err(err) => {
                 warn!(src = %request.src(), error = %err, "forwarding failed, answering servfail");
-                reply(request, ResponseCode::ServFail, &mut response_handle).await
+                (
+                    reply(request, ResponseCode::ServFail, response_handle).await,
+                    false,
+                )
             }
         }
+    }
+
+    fn cache_lookup(&self, key: &Key) -> Option<Message> {
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.get(key, Instant::now())
+    }
+
+    fn cache_store(&self, key: &Key, message: &Message) {
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = cache.insert(key.clone(), message, Instant::now());
     }
 }
 
@@ -172,22 +343,6 @@ async fn send_relayed<R: ResponseHandler>(
             serv_failed(request)
         }
     }
-}
-
-/// The lowercased query name when the request has exactly one question.
-/// Anything else is forwarded untouched (fail open).
-fn query_name(request: &Request) -> Option<String> {
-    let queries = request.queries.queries();
-    if queries.len() != 1 {
-        return None;
-    }
-    Some(
-        queries[0]
-            .name()
-            .to_string()
-            .trim_end_matches('.')
-            .to_ascii_lowercase(),
-    )
 }
 
 /// Answers a blocked query: `0.0.0.0` for A, `::` for AAAA, empty NOERROR for

@@ -1,11 +1,13 @@
 //! Ferrous DNS engine.
 //!
-//! Phase 0: packet serving and upstream forwarding only. Filtering, matching
-//! and the web API land in later phases (see PLAN.md).
+//! Phases 0–2: serving, forwarding, blocklist filtering, response caching and
+//! the bounded SQLite query log. The web API lands in a later phase (PLAN.md).
 
+mod cache;
 pub mod config;
 pub mod error;
 pub mod lists;
+mod querylog;
 mod server;
 mod upstream;
 

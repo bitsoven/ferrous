@@ -24,6 +24,9 @@ pub enum Error {
     #[error("list fetch: {0}")]
     ListFetch(String),
 
+    #[error("query log: {0}")]
+    QueryLog(String),
+
     #[error("dns protocol: {0}")]
     Proto(#[from] hickory_proto::ProtoError),
 

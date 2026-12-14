@@ -17,7 +17,13 @@ pub(crate) const UPSTREAM_TIMEOUT: std::time::Duration = std::time::Duration::fr
 /// Refresh interval for sources that do not set their own.
 pub const DEFAULT_INTERVAL_HOURS: u64 = 24;
 
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Default number of cached responses. 0 disables the cache.
+pub const DEFAULT_CACHE_CAPACITY: usize = 10_000;
+
+/// Default query-log retention in days (PLAN.md Phase 2 policy).
+pub const DEFAULT_QUERY_LOG_RETENTION_DAYS: u32 = 7;
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// Addresses to serve DNS on. Port 53 needs elevated privileges; use 5300
@@ -43,6 +49,44 @@ pub struct Config {
     /// over block rules.
     #[serde(default)]
     pub allowlist: Vec<String>,
+
+    /// Response cache capacity in entries. `0` disables caching.
+    #[serde(default = "default_cache_capacity")]
+    pub cache_capacity: usize,
+
+    /// SQLite query log path. Unset means no query log (the default).
+    #[serde(default)]
+    pub query_log: Option<PathBuf>,
+
+    /// Query log retention in days. Must be 1..=365; there is no unbounded mode.
+    #[serde(default = "default_retention_days")]
+    pub query_log_retention_days: u32,
+}
+
+fn default_cache_capacity() -> usize {
+    DEFAULT_CACHE_CAPACITY
+}
+
+fn default_retention_days() -> u32 {
+    DEFAULT_QUERY_LOG_RETENTION_DAYS
+}
+
+/// Matches the serde defaults, so `..Config::default()` in tests builds the same
+/// configuration a minimal TOML file would.
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            listen: Vec::new(),
+            upstream: Vec::new(),
+            default_lists: false,
+            lists: Vec::new(),
+            adlists_file: None,
+            allowlist: Vec::new(),
+            cache_capacity: DEFAULT_CACHE_CAPACITY,
+            query_log: None,
+            query_log_retention_days: DEFAULT_QUERY_LOG_RETENTION_DAYS,
+        }
+    }
 }
 
 /// One blocklist subscription.
@@ -94,6 +138,12 @@ impl Config {
             }
             ferrous_blocklist::Format::parse_name(&source.format)
                 .map_err(|err| Error::Config(format!("list `{}`: {err}", source.url)))?;
+        }
+        if !(1..=365).contains(&self.query_log_retention_days) {
+            return Err(Error::Config(format!(
+                "query_log_retention_days must be 1..=365 (got {})",
+                self.query_log_retention_days
+            )));
         }
         Ok(())
     }
@@ -229,5 +279,43 @@ mod tests {
         )
         .expect_err("bad addr");
         assert!(matches!(err, Error::Toml(_)));
+    }
+
+    #[test]
+    fn phase2_defaults() {
+        let config = parse(BASICS).expect("valid config");
+        assert_eq!(config.cache_capacity, DEFAULT_CACHE_CAPACITY);
+        assert_eq!(config.query_log, None);
+        assert_eq!(
+            config.query_log_retention_days,
+            DEFAULT_QUERY_LOG_RETENTION_DAYS
+        );
+    }
+
+    #[test]
+    fn parses_cache_and_query_log_settings() {
+        let config = parse(&format!(
+            r#"{BASICS}
+            cache_capacity = 0
+            query_log = "/tmp/ferrous-queries.db"
+            query_log_retention_days = 30
+            "#
+        ))
+        .expect("valid config");
+        assert_eq!(config.cache_capacity, 0);
+        assert_eq!(
+            config.query_log.as_deref(),
+            Some(std::path::Path::new("/tmp/ferrous-queries.db"))
+        );
+        assert_eq!(config.query_log_retention_days, 30);
+    }
+
+    #[test]
+    fn rejects_out_of_range_retention() {
+        for days in [0, 366] {
+            let err = parse(&format!("{BASICS}\nquery_log_retention_days = {days}"))
+                .expect_err("bad retention");
+            assert!(matches!(err, Error::Config(m) if m.contains("query_log_retention_days")));
+        }
     }
 }

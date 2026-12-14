@@ -11,8 +11,10 @@ ferrous-core = { path = "crates/core" }
 ferrous-blocklist = { path = "crates/blocklist" }
 
 async-trait = "0.1"
+lru = "0.19"
 regex = "1.13"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 hickory-proto = "0.26.4"
 hickory-server = "0.26.4"
 

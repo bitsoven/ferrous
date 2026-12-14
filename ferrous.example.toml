@@ -11,7 +11,6 @@ upstream = ["1.1.1.1:53", "9.9.9.9:53"]
 # Blocklists (Phase 1).
 # Built-in bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small.
 default_lists = true
-
 # Extra subscriptions. `url` may be http(s):// or a local file path.
 # [[lists]]
 # url = "https://lists.example.invalid/blocklist.txt"   # placeholder, replace
@@ -25,3 +24,13 @@ default_lists = true
 # subdomains; `*` wildcard patterns match hostnames (`*.wild.example` matches
 # subdomains only).
 # allowlist = ["trusted.example", "*.wild.example"]
+
+# Response cache entries (Phase 2). 0 disables caching, e.g. for uncached
+# benchmark runs.
+cache_capacity = 10000
+
+# SQLite query log (Phase 2). Off unless a path is set. Retention is bounded:
+# 1-365 days, never unbounded. Stored fields: timestamp, client IP, name, type,
+# rcode, blocked flag, latency.
+# query_log = "/var/lib/ferrous/queries.db"
+# query_log_retention_days = 7
