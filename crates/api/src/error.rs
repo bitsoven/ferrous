@@ -6,7 +6,7 @@ use axum::{
 use serde::Serialize;
 
 /// Error type crossing the API boundary.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum ApiError {
     #[error("not found")]
     NotFound,

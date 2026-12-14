@@ -134,6 +134,11 @@ async fn every_api_route_requires_token() {
         (Method::POST, "/api/time-requests/1/deny", None),
         (Method::GET, "/api/wireguard", None),
         (
+            Method::PUT,
+            "/api/wireguard/settings",
+            Some(json!({ "enabled": true })),
+        ),
+        (
             Method::POST,
             "/api/wireguard/peers",
             Some(json!({ "tunnelIp": "10.64.0.2" })),

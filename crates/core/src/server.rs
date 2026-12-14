@@ -65,14 +65,17 @@ where
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
     });
-    let wireguard = listeners::start_wireguard(&config, &store, Arc::clone(&forwarder))?;
+    seed_wireguard(&store, &config)?;
+    let handler: Arc<dyn crate::wg::DnsResolver> = forwarder.clone();
+    let wireguard = crate::wg_manager::WireguardManager::new(Arc::clone(&store), handler);
+    wireguard.reload().await.map_err(Error::Config)?;
     let admin = listeners::start_api(
         &config,
         store,
         filter.clone(),
         Arc::clone(&cache),
         Arc::clone(&guardian),
-        wireguard.as_ref().map(listeners::WireguardTask::registry),
+        Arc::clone(&wireguard),
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
 
@@ -83,9 +86,36 @@ where
     // Dropping the server releases the handler's Arcs, so the cache and the log
     // writer can be flushed rather than abandoned.
     drop(server);
-    listeners::stop_wireguard(wireguard).await;
+    wireguard.stop().await;
     listeners::stop_api(admin).await;
     listeners::finish(&cache, query_log);
+    Ok(())
+}
+
+/// Copies `[wireguard]` settings and peers into the state DB when absent.
+fn seed_wireguard(store: &Store, config: &Config) -> Result<()> {
+    if crate::wg_settings::seed_from_config(store, config.wireguard.as_ref())? {
+        tracing::info!("seeded wireguard settings from config");
+    }
+    if let Some(wg) = &config.wireguard {
+        let seeds: Vec<crate::wg_store::SeedPeer> = wg
+            .peers
+            .iter()
+            .map(|peer| crate::wg_store::SeedPeer {
+                name: peer
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| peer.tunnel_ip.to_string()),
+                tunnel_ip: peer.tunnel_ip,
+                public_key: peer.public_key.clone(),
+                keepalive_secs: peer.keepalive_secs,
+            })
+            .collect();
+        let seeded = store.seed_wireguard_peers(&seeds)?;
+        if seeded > 0 {
+            tracing::info!(seeded, "seeded wireguard peers from config");
+        }
+    }
     Ok(())
 }
 

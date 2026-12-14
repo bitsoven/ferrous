@@ -20,7 +20,8 @@ pub use dto::{
     LoginRequest, NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, PasswordChange,
     QueryEntry, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, SessionResponse, SessionView,
     StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UserView,
-    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};

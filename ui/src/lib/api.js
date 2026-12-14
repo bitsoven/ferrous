@@ -153,8 +153,10 @@ function normalizeWireGuardPeer(p) {
 
 function normalizeWireGuard(d) {
   const w = asObject(d, 'wireguard');
+  const configured = w.configured === undefined ? Boolean(w.enabled) : Boolean(w.configured);
   return {
-    enabled: Boolean(w.enabled),
+    configured,
+    enabled: configured && Boolean(w.enabled),
     listen: w.listen ?? null,
     dnsIp: w.dnsIp ?? w.dns_ip ?? null,
     serverPublicKey: w.serverPublicKey ?? w.server_public_key ?? null,
@@ -334,6 +336,10 @@ export const api = {
 
   async wireguard() {
     return normalizeWireGuard(await request('/wireguard'));
+  },
+
+  async updateWireGuardSettings(body) {
+    return normalizeWireGuard(await request('/wireguard/settings', { method: 'PUT', body }));
   },
 
   async addWireGuardPeer(body) {

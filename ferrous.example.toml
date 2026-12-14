@@ -72,18 +72,7 @@ cache_capacity = 10000
 # alert_webhook = "https://hooks.example/ferrous"
 # alert_categories = ["adult", "proxy"]
 
-# Embedded WireGuard (Phase 5): a DNS-only tunnel for devices that leave the
-# network. Clients set AllowedIPs = 10.64.0.1/32 so only DNS goes through it;
-# their tunnel_ip is their client identity (add a client row with that IP for
-# per-client lists/quotas). Generate keys with `wg genkey` / `wg pubkey`.
-# [wireguard]
-# listen = "0.0.0.0:51820"
-# private_key = "<server private key>"
-# dns_ip = "10.64.0.1"
-# Peers are managed in the WireGuard tab after the endpoint is enabled; entries
-# below only seed an EMPTY peer table (the UI/API owns them afterwards).
-# [[wireguard.peers]]
-# public_key = "<phone public key>"
-# tunnel_ip = "10.64.0.2"
-# name = "Phone"
-# keepalive_secs = 25
+# WireGuard (Phase 5) is configured entirely in the WireGuard tab: listen
+# address, virtual DNS IP, server key generation and enable/disable. Nothing
+# needs to be added here; an optional [wireguard] block is still accepted as a
+# seed for an empty state database (peers, listen, dns_ip, private_key).

@@ -17,6 +17,19 @@
   let formError = $state('');
   let saving = $state(false);
 
+  const DEFAULT_LISTEN = '0.0.0.0:51820';
+  const DEFAULT_DNS = '10.64.0.1';
+
+  let setupListen = $state(DEFAULT_LISTEN);
+  let setupDns = $state(DEFAULT_DNS);
+  let setupError = $state('');
+  let editOpen = $state(false);
+  let editListen = $state('');
+  let editDns = $state('');
+  let editError = $state('');
+  let settingsError = $state('');
+  let settingsBusy = $state('');
+
   // Holds the one-time private key and profile only while the dialog is open.
   let created = $state(null);
   let closeBtn = $state(null);
@@ -187,6 +200,91 @@
     }
   }
 
+  async function putSettings(body, kind) {
+    setupError = '';
+    editError = '';
+    settingsError = '';
+    settingsBusy = kind;
+    try {
+      wg = await api.updateWireGuardSettings(body);
+      copiedKey = '';
+      copyError = '';
+      return true;
+    } catch (e) {
+      if (kind === 'setup') setupError = e.message;
+      else if (kind === 'edit') editError = e.message;
+      else settingsError = e.message;
+      return false;
+    } finally {
+      settingsBusy = '';
+    }
+  }
+
+  async function onSetup(event) {
+    event.preventDefault();
+    setupError = '';
+    const listen = setupListen.trim();
+    const dnsIp = setupDns.trim();
+    if (!listen) {
+      setupError = 'Listen address is required.';
+      return;
+    }
+    if (!dnsIp) {
+      setupError = 'DNS IP is required.';
+      return;
+    }
+    await putSettings({ enabled: true, listen, dnsIp }, 'setup');
+  }
+
+  function openEdit() {
+    editListen = wg.listen || DEFAULT_LISTEN;
+    editDns = wg.dnsIp || DEFAULT_DNS;
+    editError = '';
+    settingsError = '';
+    editOpen = true;
+  }
+
+  function cancelEdit() {
+    editOpen = false;
+    editError = '';
+  }
+
+  async function onEdit(event) {
+    event.preventDefault();
+    editError = '';
+    const listen = editListen.trim();
+    const dnsIp = editDns.trim();
+    if (!listen) {
+      editError = 'Listen address is required.';
+      return;
+    }
+    if (!dnsIp) {
+      editError = 'DNS IP is required.';
+      return;
+    }
+    if (await putSettings({ enabled: Boolean(wg.enabled), listen, dnsIp }, 'edit')) {
+      editOpen = false;
+    }
+  }
+
+  async function enableWireGuard() {
+    if (await putSettings({ enabled: true }, 'enable')) editOpen = false;
+  }
+
+  async function disableWireGuard() {
+    if (await putSettings({ enabled: false }, 'disable')) editOpen = false;
+  }
+
+  async function rotateServerKey() {
+    if (
+      !confirm(
+        'Rotate the WireGuard server key? All existing phone profiles will stop working until you create new peers and profiles.',
+      )
+    )
+      return;
+    await putSettings({ enabled: Boolean(wg.enabled), rotateServerKey: true }, 'rotate');
+  }
+
   function truncKey(key) {
     if (!key) return '—';
     return key.length <= 22 ? key : `${key.slice(0, 10)}…${key.slice(-6)}`;
@@ -194,6 +292,70 @@
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+
+{#snippet settingsForm()}
+  <form class="form-grid wg-form" onsubmit={onEdit}>
+    <label class="field grow">
+      <span>Listen address</span>
+      <input
+        type="text"
+        name="listen"
+        placeholder={DEFAULT_LISTEN}
+        autocomplete="off"
+        spellcheck="false"
+        required
+        aria-invalid={editError ? 'true' : undefined}
+        bind:value={editListen}
+      />
+    </label>
+    <label class="field grow">
+      <span>DNS IP</span>
+      <input
+        type="text"
+        name="dnsIp"
+        placeholder={DEFAULT_DNS}
+        autocomplete="off"
+        spellcheck="false"
+        inputmode="decimal"
+        required
+        aria-invalid={editError ? 'true' : undefined}
+        bind:value={editDns}
+      />
+    </label>
+    <button type="submit" class="btn btn-primary" disabled={Boolean(settingsBusy)}>
+      {settingsBusy === 'edit' ? 'Saving…' : 'Save changes'}
+    </button>
+    <button type="button" class="btn" onclick={cancelEdit} disabled={Boolean(settingsBusy)}>
+      Cancel
+    </button>
+  </form>
+  {#if editError}
+    <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{editError}</div>
+  {/if}
+{/snippet}
+
+{#snippet serverKeyBlock()}
+  <div class="wg-key">
+    <div class="stat-label">Server public key</div>
+    <div class="wg-key-row">
+      <code class="break">{wg.serverPublicKey || '—'}</code>
+      {#if wg.serverPublicKey}
+        <button
+          type="button"
+          class="btn btn-sm"
+          aria-live="polite"
+          aria-label="Copy server public key"
+          onclick={() => copy(wg.serverPublicKey, 'server')}
+        >
+          {copiedKey === 'server' ? 'Copied' : 'Copy'}
+        </button>
+      {/if}
+    </div>
+    {#if copyError}
+      <div class="alert alert-error" role="alert" style="margin-top: 0.4rem">{copyError}</div>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="stack">
   <div class="row spread">
@@ -210,26 +372,99 @@
   {#if loading && !loaded}
     <p class="loading" aria-live="polite">Loading WireGuard…</p>
   {:else if loaded && wg}
-    {#if !wg.enabled}
+    {#if !wg.configured}
       <div class="card">
         <div class="card-head">
-          <h3>WireGuard is not configured</h3>
+          <h3>Set up WireGuard</h3>
+          <span class="badge badge-muted">Not configured</span>
+        </div>
+        <form class="form-grid wg-form" onsubmit={onSetup}>
+          <label class="field grow">
+            <span>Listen address</span>
+            <input
+              type="text"
+              name="listen"
+              placeholder={DEFAULT_LISTEN}
+              autocomplete="off"
+              spellcheck="false"
+              required
+              aria-invalid={setupError ? 'true' : undefined}
+              bind:value={setupListen}
+            />
+          </label>
+          <label class="field grow">
+            <span>DNS IP</span>
+            <input
+              type="text"
+              name="dnsIp"
+              placeholder={DEFAULT_DNS}
+              autocomplete="off"
+              spellcheck="false"
+              inputmode="decimal"
+              required
+              aria-invalid={setupError ? 'true' : undefined}
+              bind:value={setupDns}
+            />
+          </label>
+          <button type="submit" class="btn btn-primary" disabled={Boolean(settingsBusy)}>
+            {settingsBusy === 'setup' ? 'Enabling…' : 'Enable WireGuard'}
+          </button>
+        </form>
+        <p class="small muted" style="margin-top: 0.6rem">
+          A phone profile's Endpoint is the public host:port your phone dials (for example
+          <code>vpn.example.com:51820</code>), not the Listen bind address above.
+        </p>
+        {#if setupError}
+          <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{setupError}</div>
+        {/if}
+      </div>
+    {:else if !wg.enabled}
+      <div class="card">
+        <div class="card-head">
+          <h3>WireGuard is off</h3>
           <span class="badge badge-muted">Disabled</span>
         </div>
-        <div class="stack" style="gap: 0.75rem">
-          <p>
-            WireGuard cannot be enabled from this UI. Add a <code>[wireguard]</code> section to
-            <code>ferrous.toml</code> and restart Ferrous to turn it on.
-          </p>
-          <pre class="wg-pre">[wireguard]
-listen = "0.0.0.0:51820"
-private_key = "&lt;server private key&gt;"
-dns_ip = "10.64.0.1"</pre>
-          <p class="small muted">
-            Restart Ferrous after saving the config file. Once configured, this tab lists peers and
-            lets you add, enable, disable, and delete them.
-          </p>
+        <div class="wg-info">
+          <div>
+            <div class="stat-label">Listen address</div>
+            <div class="mono break">{wg.listen || '—'}</div>
+          </div>
+          <div>
+            <div class="stat-label">DNS IP</div>
+            <div class="mono break">{wg.dnsIp || '—'}</div>
+          </div>
         </div>
+        {@render serverKeyBlock()}
+        <div class="btn-row" style="margin-top: 0.85rem">
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={enableWireGuard}
+            disabled={Boolean(settingsBusy)}
+          >
+            {settingsBusy === 'enable' ? 'Enabling…' : 'Enable'}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            onclick={editOpen ? cancelEdit : openEdit}
+            disabled={Boolean(settingsBusy)}
+          >
+            {editOpen ? 'Cancel edit' : 'Edit settings'}
+          </button>
+        </div>
+        {#if editOpen}
+          <div style="margin-top: 0.85rem">
+            {@render settingsForm()}
+            <p class="small muted" style="margin-top: 0.6rem">
+              A phone profile's Endpoint is the public host:port your phone dials, not this Listen
+              bind address.
+            </p>
+          </div>
+        {/if}
+        {#if settingsError}
+          <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{settingsError}</div>
+        {/if}
       </div>
     {:else}
       <div class="card">
@@ -247,23 +482,53 @@ dns_ip = "10.64.0.1"</pre>
             <div class="mono break">{wg.dnsIp || '—'}</div>
           </div>
         </div>
-        <div class="wg-key">
-          <div class="stat-label">Server public key</div>
-          <div class="wg-key-row">
-            <code class="break">{wg.serverPublicKey || '—'}</code>
-            {#if wg.serverPublicKey}
-              <button
-                type="button"
-                class="btn btn-sm"
-                aria-live="polite"
-                aria-label="Copy server public key"
-                onclick={() => copy(wg.serverPublicKey, 'server')}
-              >
-                {copiedKey === 'server' ? 'Copied' : 'Copy'}
-              </button>
-            {/if}
-          </div>
+        {@render serverKeyBlock()}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Settings</h3>
         </div>
+        <div class="btn-row">
+          <button
+            type="button"
+            class="btn"
+            onclick={editOpen ? cancelEdit : openEdit}
+            disabled={Boolean(settingsBusy)}
+          >
+            {editOpen ? 'Cancel edit' : 'Edit settings'}
+          </button>
+          <button
+            type="button"
+            class="btn"
+            onclick={disableWireGuard}
+            disabled={Boolean(settingsBusy)}
+          >
+            {settingsBusy === 'disable' ? 'Disabling…' : 'Disable'}
+          </button>
+          <button
+            type="button"
+            class="btn btn-danger"
+            onclick={rotateServerKey}
+            disabled={Boolean(settingsBusy)}
+          >
+            {settingsBusy === 'rotate' ? 'Rotating…' : 'Rotate server key'}
+          </button>
+        </div>
+        {#if editOpen}
+          <div style="margin-top: 0.85rem">
+            {@render settingsForm()}
+            <p class="small muted" style="margin-top: 0.6rem">
+              Changing Listen or DNS IP restarts the WireGuard interface with the new values.
+            </p>
+          </div>
+        {/if}
+        {#if settingsError}
+          <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{settingsError}</div>
+        {/if}
+        <p class="small muted" style="margin-top: 0.75rem">
+          Rotating the server key invalidates every existing phone profile.
+        </p>
       </div>
 
       <div class="card">
@@ -534,5 +799,27 @@ dns_ip = "10.64.0.1"</pre>
     max-height: calc(100vh - 2rem);
     max-height: calc(100dvh - 2rem);
     overflow-y: auto;
+  }
+
+  .wg-form input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  @media (max-width: 600px) {
+    .wg-form {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .wg-form .field,
+    .wg-form .field.grow {
+      flex: 1 1 auto;
+      width: 100%;
+    }
+
+    .wg-form button {
+      width: 100%;
+    }
   }
 </style>

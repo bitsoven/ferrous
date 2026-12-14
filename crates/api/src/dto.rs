@@ -261,12 +261,26 @@ pub struct WireguardPeerView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WireguardView {
-    /// `[wireguard]` configured in the config file.
+    /// Server key, listen address and DNS IP are all configured.
+    pub configured: bool,
+    /// Configured and switched on.
     pub enabled: bool,
     pub listen: Option<String>,
     pub dns_ip: Option<String>,
     pub server_public_key: Option<String>,
     pub peers: Vec<WireguardPeerView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WireguardSettingsUpdate {
+    pub enabled: bool,
+    /// Required when enabling (and when no previous value exists).
+    pub listen: Option<String>,
+    /// Required when enabling (and when no previous value exists).
+    pub dns_ip: Option<String>,
+    /// Generate a fresh server key pair; invalidates every client profile.
+    pub rotate_server_key: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -15,7 +15,7 @@ use crate::{
     NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery,
     QuotaPatch, QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
     TimeRequestView, UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
-    WireguardView,
+    WireguardSettingsUpdate, WireguardView,
 };
 
 #[derive(Clone)]
@@ -34,6 +34,8 @@ pub(crate) struct FakeState {
     pub(crate) last_query_log: Option<QueryLogQuery>,
     pub(crate) last_stats: Option<StatsQuery>,
     pub(crate) last_time_request_query: Option<TimeRequestQuery>,
+    pub(crate) last_wireguard_update: Option<WireguardSettingsUpdate>,
+    pub(crate) wireguard_settings_error: Option<ApiError>,
 }
 
 pub(crate) struct FakeBackend {
@@ -66,16 +68,19 @@ impl FakeBackend {
                 last_query_log: None,
                 last_stats: None,
                 last_time_request_query: None,
+                last_wireguard_update: None,
+                wireguard_settings_error: None,
             }),
         })
     }
-
     pub(crate) fn snapshot(&self) -> FakeState {
         self.lock().clone()
     }
-
     pub(crate) fn set_wireguard_enabled(&self, enabled: bool) {
         self.lock().wireguard.enabled = enabled;
+    }
+    pub(crate) fn set_wireguard_settings_error(&self, error: Option<ApiError>) {
+        self.lock().wireguard_settings_error = error;
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
@@ -159,11 +164,9 @@ impl Backend for FakeBackend {
             client_count: 1,
         })
     }
-
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {
         Ok(self.lock().lists.clone())
     }
-
     async fn add_list(&self, new: NewList) -> Result<ListView, ApiError> {
         if new.url.trim().is_empty() {
             return Err(ApiError::Invalid("url must not be empty".into()));
@@ -188,7 +191,6 @@ impl Backend for FakeBackend {
         state.lists.push(view.clone());
         Ok(view)
     }
-
     async fn patch_list(&self, id: i64, patch: ListPatch) -> Result<ListView, ApiError> {
         if patch.interval_hours == Some(0) {
             return Err(ApiError::Invalid("intervalHours must be positive".into()));
@@ -213,7 +215,6 @@ impl Backend for FakeBackend {
         }
         Ok(list.clone())
     }
-
     async fn delete_list(&self, id: i64) -> Result<(), ApiError> {
         let mut state = self.lock();
         let before = state.lists.len();
@@ -224,7 +225,6 @@ impl Backend for FakeBackend {
             Ok(())
         }
     }
-
     async fn refresh_list(&self, id: i64) -> Result<ListView, ApiError> {
         let mut state = self.lock();
         let list = state
@@ -236,11 +236,9 @@ impl Backend for FakeBackend {
         state.refresh_count += 1;
         Ok(list)
     }
-
     async fn clients(&self) -> Result<Vec<ClientView>, ApiError> {
         Ok(self.lock().clients.clone())
     }
-
     async fn add_client(&self, new: NewClient) -> Result<ClientView, ApiError> {
         validate_ip(&new.ip)?;
         if new.name.trim().is_empty() {
@@ -260,7 +258,6 @@ impl Backend for FakeBackend {
         state.clients.push(view.clone());
         Ok(view)
     }
-
     async fn patch_client(&self, id: i64, patch: ClientPatch) -> Result<ClientView, ApiError> {
         let mut state = self.lock();
         let client = state
@@ -285,7 +282,6 @@ impl Backend for FakeBackend {
         }
         Ok(client.clone())
     }
-
     async fn delete_client(&self, id: i64) -> Result<(), ApiError> {
         let mut state = self.lock();
         let before = state.clients.len();
@@ -296,42 +292,33 @@ impl Backend for FakeBackend {
             Ok(())
         }
     }
-
     async fn query_log(&self, query: QueryLogQuery) -> Result<QueryLogPage, ApiError> {
         query::query_log(self, query)
     }
-
     async fn stats(&self, query: StatsQuery) -> Result<StatsView, ApiError> {
         query::stats(self, query)
     }
-
     async fn guardian(&self) -> Result<GuardianView, ApiError> {
         guardian::get(self)
     }
-
     async fn set_guardian(&self, patch: GuardianPatch) -> Result<GuardianView, ApiError> {
         guardian::set(self, patch)
     }
-
     async fn add_quota(&self, client_id: i64, new: NewQuota) -> Result<QuotaView, ApiError> {
         guardian::add_quota(self, client_id, new)
     }
-
     async fn patch_quota(&self, id: i64, patch: QuotaPatch) -> Result<QuotaView, ApiError> {
         guardian::patch_quota(self, id, patch)
     }
-
     async fn delete_quota(&self, id: i64) -> Result<(), ApiError> {
         guardian::delete_quota(self, id)
     }
-
     async fn time_requests(
         &self,
         query: TimeRequestQuery,
     ) -> Result<Vec<TimeRequestView>, ApiError> {
         guardian::time_requests(self, query)
     }
-
     async fn decide_time_request(
         &self,
         id: i64,
@@ -339,7 +326,6 @@ impl Backend for FakeBackend {
     ) -> Result<TimeRequestView, ApiError> {
         guardian::decide_time_request(self, id, approve)
     }
-
     async fn create_time_request(
         &self,
         client_ip: String,
@@ -347,19 +333,15 @@ impl Backend for FakeBackend {
     ) -> Result<TimeRequestView, ApiError> {
         guardian::create_time_request(self, client_ip, new)
     }
-
     async fn login(&self, username: String, password: String) -> Result<SessionView, ApiError> {
         auth::login(self, username, password)
     }
-
     async fn session_user(&self, token: String) -> Result<Option<UserView>, ApiError> {
         auth::session_user(self, token)
     }
-
     async fn logout(&self, token: String) -> Result<(), ApiError> {
         auth::logout(self, token)
     }
-
     async fn change_password(
         &self,
         user_id: i64,
@@ -368,18 +350,15 @@ impl Backend for FakeBackend {
     ) -> Result<(), ApiError> {
         auth::change_password(self, user_id, current, new)
     }
-
     async fn wireguard(&self) -> Result<WireguardView, ApiError> {
         wireguard::get(self)
     }
-
     async fn add_wireguard_peer(
         &self,
         new: NewWireguardPeer,
     ) -> Result<WireguardPeerCreated, ApiError> {
         wireguard::add_peer(self, new)
     }
-
     async fn patch_wireguard_peer(
         &self,
         id: i64,
@@ -387,8 +366,13 @@ impl Backend for FakeBackend {
     ) -> Result<WireguardPeerView, ApiError> {
         wireguard::patch_peer(self, id, patch)
     }
-
     async fn delete_wireguard_peer(&self, id: i64) -> Result<(), ApiError> {
         wireguard::delete_peer(self, id)
+    }
+    async fn update_wireguard_settings(
+        &self,
+        update: WireguardSettingsUpdate,
+    ) -> Result<WireguardView, ApiError> {
+        wireguard::update_settings(self, update)
     }
 }

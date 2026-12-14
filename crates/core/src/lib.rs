@@ -29,7 +29,9 @@ mod upstream_https;
 mod upstream_tls;
 mod wg;
 mod wg_bridge;
+mod wg_manager;
 mod wg_registry;
+mod wg_settings;
 mod wg_store;
 
 pub use auth::{UserRow, hash_password, validate_password, validate_username};

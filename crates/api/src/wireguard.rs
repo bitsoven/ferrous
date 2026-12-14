@@ -10,7 +10,7 @@ use crate::{
     ApiError,
     dto::{
         NewWireguardPeer, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
-        WireguardView,
+        WireguardSettingsUpdate, WireguardView,
     },
     handlers::invalid,
     server::AppState,
@@ -20,6 +20,14 @@ pub(crate) async fn get_wireguard(
     State(state): State<AppState>,
 ) -> Result<Json<WireguardView>, ApiError> {
     Ok(Json(state.backend.wireguard().await?))
+}
+
+pub(crate) async fn update_settings(
+    State(state): State<AppState>,
+    payload: Result<Json<WireguardSettingsUpdate>, JsonRejection>,
+) -> Result<Json<WireguardView>, ApiError> {
+    let Json(update) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.update_wireguard_settings(update).await?))
 }
 
 pub(crate) async fn add_peer(

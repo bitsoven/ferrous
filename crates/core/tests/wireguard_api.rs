@@ -2,26 +2,17 @@
 //! generated key, and verify disable/delete take effect without a restart.
 
 mod common;
+mod wg_common;
 
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as B64;
-use boringtun::noise::{Tunn, TunnResult};
+use boringtun::noise::Tunn;
 use boringtun::x25519::{PublicKey, StaticSecret};
-use etherparse::{NetSlice, PacketBuilder, SlicedPacket, TransportSlice};
 use ferrous_core::config::{ListSource, WireguardConfig as ConfigWg};
-use hickory_proto::op::{Message, MessageType, OpCode, Query};
-use hickory_proto::rr::rdata::A;
-use hickory_proto::rr::{Name, RData, RecordType};
 use serde_json::{Value, json};
 use tokio::net::UdpSocket;
-use tokio::time::timeout;
-
-const DNS_IP: Ipv4Addr = Ipv4Addr::new(10, 64, 0, 1);
-const CLIENT_IP: Ipv4Addr = Ipv4Addr::new(10, 64, 0, 2);
+use wg_common::{CLIENT_IP, DNS_IP, answer_ip, decode_key, dns_query_packet, handshake, try_query};
 
 fn temp_path(tag: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("ferrous-wgapi-{tag}-{}.db", std::process::id()));
@@ -43,128 +34,6 @@ async fn wait_for_api(client: &reqwest::Client, base: &str) {
     panic!("admin API never became ready");
 }
 
-async fn handshake(client: &mut UdpSocket, tun: &mut Tunn, server: SocketAddr) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut out = vec![0u8; 2048];
-    let mut input = vec![0u8; 2048];
-    let mut force_resend = false;
-    loop {
-        assert!(Instant::now() < deadline, "handshake timed out");
-        match tun.format_handshake_initiation(&mut out, force_resend) {
-            TunnResult::WriteToNetwork(packet) => {
-                client.send_to(packet, server).await.expect("send init");
-            }
-            TunnResult::Done => {}
-            other => panic!("unexpected handshake initiation: {other:?}"),
-        }
-        force_resend = true;
-        let wait_until = (Instant::now() + Duration::from_millis(50)).min(deadline);
-        loop {
-            let remaining = wait_until.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            let Ok(Ok((len, from))) = timeout(remaining, client.recv_from(&mut input)).await else {
-                break;
-            };
-            assert_eq!(from, server);
-            match tun.decapsulate(None, &input[..len], &mut out) {
-                TunnResult::WriteToNetwork(keepalive) => {
-                    client.send_to(keepalive, server).await.expect("keepalive");
-                    loop {
-                        match tun.decapsulate(None, &[], &mut out) {
-                            TunnResult::WriteToNetwork(packet) => {
-                                client.send_to(packet, server).await.expect("flush");
-                            }
-                            TunnResult::Err(err) => panic!("queue flush failed: {err:?}"),
-                            _ => break,
-                        }
-                    }
-                    return;
-                }
-                TunnResult::Err(_) | TunnResult::Done => continue,
-                other => panic!("unexpected handshake response: {other:?}"),
-            }
-        }
-    }
-}
-
-fn dns_query_packet(id: u16, name: &str) -> Vec<u8> {
-    let mut message = Message::new(id, MessageType::Query, OpCode::Query);
-    message.add_query(Query::query(
-        Name::from_ascii(name).expect("name"),
-        RecordType::A,
-    ));
-    let query = message.to_vec().expect("query encodes");
-    let builder = PacketBuilder::ipv4(CLIENT_IP.octets(), DNS_IP.octets(), 64).udp(53_000, 53);
-    let mut packet = Vec::with_capacity(builder.size(query.len()));
-    builder.write(&mut packet, &query).expect("packet");
-    packet
-}
-
-/// Returns the inner IPv4 packet of the DNS answer, or None on timeout.
-async fn try_query(
-    client: &mut UdpSocket,
-    tun: &mut Tunn,
-    server: SocketAddr,
-    inner: &[u8],
-    wait: Duration,
-) -> Option<Vec<u8>> {
-    let mut out = vec![0u8; 4096];
-    let mut input = vec![0u8; 4096];
-    match tun.encapsulate(inner, &mut out) {
-        TunnResult::WriteToNetwork(packet) => {
-            client.send_to(packet, server).await.expect("send query");
-        }
-        other => panic!("unexpected encapsulate result: {other:?}"),
-    }
-    let deadline = Instant::now() + wait;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return None;
-        }
-        let Ok(Ok((len, from))) = timeout(remaining, client.recv_from(&mut input)).await else {
-            return None;
-        };
-        if from != server {
-            continue;
-        }
-        match tun.decapsulate(None, &input[..len], &mut out) {
-            TunnResult::WriteToTunnelV4(packet, _) => return Some(packet.to_vec()),
-            TunnResult::WriteToNetwork(packet) => {
-                client.send_to(packet, server).await.expect("send");
-            }
-            TunnResult::Err(_) | TunnResult::Done => {}
-            other => panic!("unexpected decapsulate result: {other:?}"),
-        }
-    }
-}
-
-fn answer_ip(inner: &[u8]) -> Ipv4Addr {
-    let sliced = SlicedPacket::from_ip(inner).expect("reply is not IP");
-    let Some(NetSlice::Ipv4(ip)) = sliced.net else {
-        panic!("reply is not IPv4");
-    };
-    assert_eq!(ip.header().source_addr(), DNS_IP);
-    let Some(TransportSlice::Udp(udp)) = sliced.transport else {
-        panic!("reply is not UDP");
-    };
-    let message = Message::from_vec(udp.payload()).expect("reply is not DNS");
-    assert_eq!(message.metadata.message_type, MessageType::Response);
-    match message.answers.first().map(|record| &record.data) {
-        Some(RData::A(A(ip))) => *ip,
-        other => panic!("expected one A answer, got {other:?}"),
-    }
-}
-
-fn key(bytes: &str) -> [u8; 32] {
-    B64.decode(bytes.trim())
-        .expect("base64 key")
-        .try_into()
-        .expect("32-byte key")
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
     let db = temp_path("state");
@@ -183,7 +52,10 @@ async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
         config.api_listen = Some(api_addr);
         config.wireguard = Some(ConfigWg {
             listen: wg_addr,
-            private_key: B64.encode([7u8; 32]),
+            private_key: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                [7u8; 32],
+            ),
             dns_ip: DNS_IP,
             peers: Vec::new(),
         });
@@ -210,8 +82,9 @@ async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
         .await
         .expect("json");
     assert_eq!(view["enabled"], true);
+    assert_eq!(view["configured"], true);
     assert_eq!(view["dnsIp"], DNS_IP.to_string());
-    let server_public = key(view["serverPublicKey"].as_str().expect("server key"));
+    let server_public = decode_key(view["serverPublicKey"].as_str().expect("server key"));
 
     let created: Value = http
         .post(format!("{base}/api/wireguard/peers"))
@@ -236,7 +109,7 @@ async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
             .expect("client config")
             .contains("[Interface]")
     );
-    let client_private = key(created["privateKey"].as_str().expect("private key"));
+    let client_private = decode_key(created["privateKey"].as_str().expect("private key"));
 
     let mut client = UdpSocket::bind("127.0.0.1:0").await.expect("client socket");
     let mut tun = Tunn::new(
@@ -258,7 +131,7 @@ async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
     )
     .await
     .expect("blocked answer through a freshly added peer");
-    assert_eq!(answer_ip(&reply), Ipv4Addr::UNSPECIFIED);
+    assert_eq!(answer_ip(&reply), std::net::Ipv4Addr::UNSPECIFIED);
 
     let reply = try_query(
         &mut client,
@@ -308,7 +181,7 @@ async fn peer_added_via_api_connects_and_disable_delete_apply_live() {
     )
     .await
     .expect("re-enabled peer answers again");
-    assert_eq!(answer_ip(&reply), Ipv4Addr::UNSPECIFIED);
+    assert_eq!(answer_ip(&reply), std::net::Ipv4Addr::UNSPECIFIED);
 
     // Deleting the peer removes it from the endpoint and the list.
     assert_eq!(

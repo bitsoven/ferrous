@@ -78,13 +78,14 @@ noticed regressions — has not been attempted.
   lived use.
 
 **Phase 5 (cross-network enforcement)** — implemented as DNS-only tunnelling:
-- embedded WireGuard endpoint (`boringtun`) carrying DNS for tunnel peers. Peers
-  are managed in the **WireGuard** tab (create generates a key pair and a
-  ready-to-paste phone profile; the private key is shown exactly once), with
-  `[wireguard].peers` only seeding an empty database. The peer's `tunnel_ip` is
-  its identity, so the same blocklists, allowlists, pauses and Guardian quotas
-  apply off-network with no extra rules. Peer add/disable/delete applies without
-  a restart (sessions re-handshake).
+- embedded WireGuard endpoint (`boringtun`) carrying DNS for tunnel peers,
+  configured **entirely in the WireGuard tab**: listen address, virtual DNS IP,
+  server key pair (generated there) and enable/disable. Changes apply live —
+  the endpoint rebinds without a restart. Peers are created there too (the
+  phone's private key and profile are shown exactly once). The peer's
+  `tunnel_ip` is its identity, so the same blocklists, allowlists, pauses and
+  Guardian quotas apply off-network with no extra rules. `[wireguard]` in the
+  config file is optional and only seeds an empty state database.
 - client tunnel configuration: `AllowedIPs = <dns_ip>/32`, so only DNS is routed
   to Ferrous — the native equivalent of a Tailscale DNS-only override.
 - not implemented: full exit-node mode (route all device traffic). That needs a
@@ -179,10 +180,10 @@ from query timestamps). Devices can ask for more time at
 Attempt alerts and time-request notifications are POSTed as JSON to
 `alert_webhook` when configured.
 
-For devices that leave the network, configure `[wireguard]` (see the example
-config), then add the peer in the WireGuard tab: it returns the phone's
-`[Interface]`/`[Peer]` profile. Give the peer a `tunnel_ip` that matches a Client
-entry so per-device rules apply. The
+For devices that leave the network, open the **WireGuard** tab: set the listen
+address (`0.0.0.0:51820`) and a virtual DNS IP (`10.64.0.1`), enable it, then add
+a peer. The tab returns the phone's `[Interface]`/`[Peer]` profile; give the peer
+a `tunnel_ip` that matches a Client entry so per-device rules apply. The
 phone's WireGuard config uses `Endpoint = <host>:51820`, the peer key pair, and
 `AllowedIPs = 10.64.0.1/32` — only DNS is tunnelled. Quotas, pauses and lists
 then apply through the tunnel exactly as on the LAN. This is DNS-only mode; a

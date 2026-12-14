@@ -1,12 +1,13 @@
 use crate::{
     ApiError, NewWireguardPeer, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
-    WireguardView,
+    WireguardSettingsUpdate, WireguardView,
 };
 
 use super::{FakeBackend, alloc_id};
 
 pub(super) fn seed() -> WireguardView {
     WireguardView {
+        configured: true,
         enabled: true,
         listen: Some("0.0.0.0:51820".into()),
         dns_ip: Some("10.64.0.1".into()),
@@ -30,6 +31,45 @@ fn seed_peer() -> WireguardPeerView {
 
 pub(super) fn get(backend: &FakeBackend) -> Result<WireguardView, ApiError> {
     Ok(backend.lock().wireguard.clone())
+}
+
+pub(super) fn update_settings(
+    backend: &FakeBackend,
+    update: WireguardSettingsUpdate,
+) -> Result<WireguardView, ApiError> {
+    let mut state = backend.lock();
+    state.last_wireguard_update = Some(update.clone());
+    if let Some(error) = state.wireguard_settings_error.clone() {
+        return Err(error);
+    }
+    let listen = update.listen.or_else(|| state.wireguard.listen.clone());
+    let dns_ip = update.dns_ip.or_else(|| state.wireguard.dns_ip.clone());
+    if update.enabled && (listen.is_none() || dns_ip.is_none()) {
+        return Err(ApiError::Invalid(
+            "listen and dnsIp are required to enable wireguard".into(),
+        ));
+    }
+    if let Some(listen) = &listen {
+        listen
+            .parse::<std::net::SocketAddr>()
+            .map_err(|_| ApiError::Invalid(format!("invalid listen address: {listen}")))?;
+    }
+    if let Some(dns_ip) = &dns_ip {
+        dns_ip
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| ApiError::Invalid(format!("invalid dns ip: {dns_ip}")))?;
+    }
+    let rotate = update.rotate_server_key.unwrap_or(false);
+    state.wireguard.listen = listen;
+    state.wireguard.dns_ip = dns_ip;
+    if rotate {
+        state.wireguard.server_public_key = Some("server-pk-rotated".into());
+    }
+    state.wireguard.configured = state.wireguard.server_public_key.is_some()
+        && state.wireguard.listen.is_some()
+        && state.wireguard.dns_ip.is_some();
+    state.wireguard.enabled = update.enabled && state.wireguard.configured;
+    Ok(state.wireguard.clone())
 }
 
 pub(super) fn add_peer(

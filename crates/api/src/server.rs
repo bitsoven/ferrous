@@ -2,7 +2,7 @@ use std::{future::Future, io, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use axum::{
     Router, middleware,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
@@ -96,6 +96,7 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/api/auth/password", post(session::change_password))
         .route("/api/wireguard", get(wireguard::get_wireguard))
+        .route("/api/wireguard/settings", put(wireguard::update_settings))
         .route("/api/wireguard/peers", post(wireguard::add_peer))
         .route(
             "/api/wireguard/peers/{id}",

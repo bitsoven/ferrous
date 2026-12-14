@@ -19,7 +19,7 @@ use crate::lists;
 use crate::logquery::{LogFilter, LogReader, Stats};
 use crate::source;
 use crate::state::Store;
-use crate::wg_registry::PeerRegistry;
+use crate::wg_manager::WireguardManager;
 use views::{api, client_view, count_item, day_stat, list_view};
 
 mod auth;
@@ -44,7 +44,7 @@ pub(crate) struct ApiBackend {
     pub(super) guardian: Arc<Guardian>,
     pub(super) alert_categories: Vec<String>,
     pub(super) alert_webhook_configured: bool,
-    pub(super) wireguard: Option<Arc<PeerRegistry>>,
+    pub(super) wireguard: Arc<WireguardManager>,
     pub(super) started: Instant,
 }
 
@@ -57,7 +57,7 @@ pub(crate) struct ApiBackendDeps {
     pub guardian: Arc<Guardian>,
     pub alert_categories: Vec<String>,
     pub alert_webhook_configured: bool,
-    pub wireguard: Option<Arc<PeerRegistry>>,
+    pub wireguard: Arc<WireguardManager>,
 }
 
 impl ApiBackend {
@@ -424,6 +424,13 @@ impl Backend for ApiBackend {
 
     async fn delete_wireguard_peer(&self, id: i64) -> Result<(), ApiError> {
         self.delete_wireguard_peer_api(id).await
+    }
+
+    async fn update_wireguard_settings(
+        &self,
+        update: ferrous_api::WireguardSettingsUpdate,
+    ) -> Result<ferrous_api::WireguardView, ApiError> {
+        self.update_wireguard_settings_api(update).await
     }
 }
 
