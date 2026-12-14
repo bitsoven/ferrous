@@ -29,6 +29,15 @@ default_lists = true
 # benchmark runs.
 cache_capacity = 10000
 
+# DNS-over-TLS / DNS-over-HTTPS (Phase 2). Both listeners share one certificate.
+# Generate a self-signed one for local testing with:
+#   cargo run -p ferrous-core --example gen-cert -- /tmp/ferrous-certs
+# tls_listen = "127.0.0.1:8530"
+# doh_listen = "127.0.0.1:8443"
+# tls_cert = "/tmp/ferrous-certs/cert.pem"
+# tls_key = "/tmp/ferrous-certs/key.pem"
+# doh_path = "/dns-query"
+
 # SQLite query log (Phase 2). Off unless a path is set. Retention is bounded:
 # 1-365 days, never unbounded. Stored fields: timestamp, client IP, name, type,
 # rcode, blocked flag, latency.

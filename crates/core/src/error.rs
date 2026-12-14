@@ -27,6 +27,9 @@ pub enum Error {
     #[error("query log: {0}")]
     QueryLog(String),
 
+    #[error("tls: {0}")]
+    Tls(String),
+
     #[error("dns protocol: {0}")]
     Proto(#[from] hickory_proto::ProtoError),
 

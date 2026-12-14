@@ -21,11 +21,23 @@ upstreams with TCP retry on truncation. The competitor benchmark on a Pi Zero
   Pi-hole `adlists.list` import
 - default bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small
 
-The Phase 1 exit criterion — classification matching Pi-hole for the same
-lists on a 500-ad / 500-clean set — has a committed harness
+The Phase 1 exit criterion — classification matching Pi-hole for the same lists
+on a 500-ad / 500-clean set — has a committed harness
 (`crates/core/tests/real_lists.rs`, ignored by default because it downloads the
 live lists). The Pi-hole side of that comparison has not been run yet. No
 benchmark number in this repository is estimated.
+
+**Phase 2 (serving parity)** — partly implemented:
+- response cache with correct TTL decrement/expiry, LRU-bounded, `cache_capacity`
+  (default 10,000; `0` disables). Block decisions run before the cache.
+- SQLite query log with bounded retention (1–365 days, default 7), batched writes
+  off the query path, drop-and-count under overload, graceful drain on shutdown.
+- DNS-over-TLS and DNS-over-HTTPS serving from one PEM certificate/key, with
+  hickory setting ALPN (`dot` / `h2`) and matching the exact DoH path.
+- still to do: DoH/DoT/DoQ upstream forwarding, optional DHCP server.
+
+The Phase 2 exit criterion — a week as the household's DNS server with zero
+noticed regressions — has not been attempted.
 
 ## Layout
 
@@ -49,6 +61,23 @@ With `default_lists = true` the three default lists are downloaded at startup
 the previous rules). Port 53 needs root or `CAP_NET_BIND_SERVICE`. The example
 uses 5300 because macOS mDNS already owns 5353.
 
+The query log is off until `query_log = "/path/queries.db"` is set; inspect it
+with `sqlite3 queries.db 'select ts,name,blocked from queries order by id desc
+limit 20'`. Blocked queries are logged with `blocked = 1`.
+
+DoT/DoH are off until their listeners and a certificate are configured. For a
+local test certificate:
+
+```sh
+cargo run -p ferrous-core --example gen-cert -- /tmp/ferrous-certs
+# then set tls_listen / doh_listen / tls_cert / tls_key in ferrous.toml
+curl --cacert /tmp/ferrous-certs/cert.pem --http2 \
+  -H 'content-type: application/dns-message' --data-binary @query.bin \
+  https://localhost:8443/dns-query
+openssl s_client -connect 127.0.0.1:8530 -servername localhost -alpn dot \
+  -CAfile /tmp/ferrous-certs/cert.pem -verify_return_error -brief </dev/null
+```
+
 ## Check
 
 ```sh
@@ -64,5 +93,5 @@ themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
 
 ## Deliberately absent
 
-The `api` crate, caching, DoH/DoT, DHCP, the web UI, query log, and every
+The `api` crate, upstream DoH/DoT/DoQ forwarding, DHCP, the web UI, and every
 Guardian Mode hook. Each arrives with its own phase (RULES §6).

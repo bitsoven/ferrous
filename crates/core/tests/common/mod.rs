@@ -23,6 +23,12 @@ pub fn free_port() -> SocketAddr {
     socket.local_addr().expect("probe addr")
 }
 
+/// A free TCP port, for the TLS listeners.
+pub fn free_tcp_port() -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
+    listener.local_addr().expect("probe addr")
+}
+
 pub fn query_bytes(id: u16, name: &str, qtype: RecordType) -> Vec<u8> {
     let mut message = Message::new(id, MessageType::Query, OpCode::Query);
     message.add_query(Query::query(name.parse().expect("valid name"), qtype));

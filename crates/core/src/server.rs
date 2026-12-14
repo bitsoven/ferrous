@@ -55,23 +55,59 @@ where
     };
     let mut server = Server::new(forwarder);
 
+    register_listeners(&mut server, &config).await?;
+    log_cache_ready(&cache);
+    run_until_shutdown(&mut server, shutdown).await?;
+
+    // Dropping the server releases the handler's Arcs, so the cache and the log
+    // writer can be flushed rather than abandoned.
+    drop(server);
+    finish(&cache, query_log);
+    Ok(())
+}
+
+async fn register_listeners(server: &mut Server<Forwarder>, config: &Config) -> Result<()> {
     for addr in &config.listen {
         let (udp, tcp) = bind(*addr).await?;
         server.register_socket(udp);
         server.register_listener(tcp, TCP_REQUEST_TIMEOUT, RESPONSE_BUFFER_SIZE);
         info!(%addr, "listening for DNS");
     }
-    {
-        let cache_state = cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        info!(
-            capacity = cache_state.capacity(),
-            entries = cache_state.len(),
-            "response cache ready"
-        );
+
+    if config.tls_listen.is_none() && config.doh_listen.is_none() {
+        return Ok(());
+    }
+    let (Some(cert), Some(key)) = (config.tls_cert.as_deref(), config.tls_key.as_deref()) else {
+        return Err(Error::Config(
+            "tls listeners require tls_cert and tls_key".into(),
+        ));
+    };
+    let resolver = crate::tls::load_resolver(cert, key)?;
+
+    if let Some(addr) = config.tls_listen {
+        let listener = bind_tcp(addr).await?;
+        server.register_tls_listener(listener, TCP_REQUEST_TIMEOUT, Arc::clone(&resolver))?;
+        info!(%addr, "listening for DNS-over-TLS");
     }
 
+    if let Some(addr) = config.doh_listen {
+        let listener = bind_tcp(addr).await?;
+        server.register_https_listener(
+            listener,
+            TCP_REQUEST_TIMEOUT,
+            resolver,
+            None,
+            config.doh_path.clone(),
+        )?;
+        info!(%addr, path = %config.doh_path, "listening for DNS-over-HTTPS");
+    }
+    Ok(())
+}
+
+async fn run_until_shutdown<F>(server: &mut Server<Forwarder>, shutdown: F) -> Result<()>
+where
+    F: Future<Output = ()> + Send,
+{
     let token = server.shutdown_token().clone();
     let mut cancelled = false;
     tokio::select! {
@@ -85,19 +121,28 @@ where
     if cancelled {
         server.block_until_done().await?;
     }
+    Ok(())
+}
 
-    // Dropping the server releases the handler's Arcs, so the cache and the log
-    // writer can be flushed rather than abandoned.
-    drop(server);
-    log_cache_stats(&cache);
+fn log_cache_ready(cache: &Mutex<Cache>) {
+    let cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    info!(
+        capacity = cache.capacity(),
+        entries = cache.len(),
+        "response cache ready"
+    );
+}
+
+fn finish(cache: &Mutex<Cache>, query_log: Option<Arc<QueryLog>>) {
+    log_cache_stats(cache);
     if let Some(log) = query_log
         && let Ok(log) = Arc::try_unwrap(log)
     {
         info!(dropped = log.dropped(), "stopping query log");
         log.shutdown();
     }
-
-    Ok(())
 }
 
 fn start_query_log(config: &Config) -> Result<Option<Arc<QueryLog>>> {
@@ -133,6 +178,12 @@ fn log_cache_stats(cache: &Mutex<Cache>) {
 
 async fn bind(addr: SocketAddr) -> Result<(tokio::net::UdpSocket, tokio::net::TcpListener)> {
     bind_pair(addr)
+        .await
+        .map_err(|source| Error::Bind { addr, source })
+}
+
+async fn bind_tcp(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|source| Error::Bind { addr, source })
 }

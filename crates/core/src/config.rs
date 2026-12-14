@@ -23,6 +23,9 @@ pub const DEFAULT_CACHE_CAPACITY: usize = 10_000;
 /// Default query-log retention in days (PLAN.md Phase 2 policy).
 pub const DEFAULT_QUERY_LOG_RETENTION_DAYS: u32 = 7;
 
+/// Path hickory matches exactly for DoH queries.
+pub const DEFAULT_DOH_PATH: &str = "/dns-query";
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -61,6 +64,26 @@ pub struct Config {
     /// Query log retention in days. Must be 1..=365; there is no unbounded mode.
     #[serde(default = "default_retention_days")]
     pub query_log_retention_days: u32,
+
+    /// Serve DNS-over-TLS on this address. Needs `tls_cert` and `tls_key`.
+    #[serde(default)]
+    pub tls_listen: Option<SocketAddr>,
+
+    /// Serve DNS-over-HTTPS on this address. Needs `tls_cert` and `tls_key`.
+    #[serde(default)]
+    pub doh_listen: Option<SocketAddr>,
+
+    /// PEM certificate chain for the TLS listeners (leaf first).
+    #[serde(default)]
+    pub tls_cert: Option<PathBuf>,
+
+    /// PEM private key for the TLS listeners (PKCS#8, PKCS#1 or SEC1).
+    #[serde(default)]
+    pub tls_key: Option<PathBuf>,
+
+    /// Exact DoH request path. hickory does not prefix-match; `/dns-query`.
+    #[serde(default = "default_doh_path")]
+    pub doh_path: String,
 }
 
 fn default_cache_capacity() -> usize {
@@ -69,6 +92,10 @@ fn default_cache_capacity() -> usize {
 
 fn default_retention_days() -> u32 {
     DEFAULT_QUERY_LOG_RETENTION_DAYS
+}
+
+fn default_doh_path() -> String {
+    DEFAULT_DOH_PATH.to_string()
 }
 
 /// Matches the serde defaults, so `..Config::default()` in tests builds the same
@@ -85,6 +112,11 @@ impl Default for Config {
             cache_capacity: DEFAULT_CACHE_CAPACITY,
             query_log: None,
             query_log_retention_days: DEFAULT_QUERY_LOG_RETENTION_DAYS,
+            tls_listen: None,
+            doh_listen: None,
+            tls_cert: None,
+            tls_key: None,
+            doh_path: DEFAULT_DOH_PATH.to_string(),
         }
     }
 }
@@ -143,6 +175,33 @@ impl Config {
             return Err(Error::Config(format!(
                 "query_log_retention_days must be 1..=365 (got {})",
                 self.query_log_retention_days
+            )));
+        }
+        self.validate_tls()?;
+        Ok(())
+    }
+
+    fn validate_tls(&self) -> Result<()> {
+        let wants_tls = self.tls_listen.is_some() || self.doh_listen.is_some();
+        let has_material = self.tls_cert.is_some() || self.tls_key.is_some();
+
+        if wants_tls && (self.tls_cert.is_none() || self.tls_key.is_none()) {
+            return Err(Error::Config(
+                "tls_listen/doh_listen require both tls_cert and tls_key".into(),
+            ));
+        }
+        if !wants_tls && has_material {
+            return Err(Error::Config(
+                "tls_cert/tls_key set without tls_listen or doh_listen".into(),
+            ));
+        }
+        if !self.doh_path.starts_with('/')
+            || self.doh_path.len() < 2
+            || self.doh_path.ends_with('/')
+        {
+            return Err(Error::Config(format!(
+                "doh_path must be an exact path such as /dns-query (got `{}`)",
+                self.doh_path
             )));
         }
         Ok(())
@@ -316,6 +375,56 @@ mod tests {
             let err = parse(&format!("{BASICS}\nquery_log_retention_days = {days}"))
                 .expect_err("bad retention");
             assert!(matches!(err, Error::Config(m) if m.contains("query_log_retention_days")));
+        }
+    }
+
+    #[test]
+    fn parses_tls_listeners() {
+        let config = parse(&format!(
+            r#"{BASICS}
+            tls_listen = "127.0.0.1:8530"
+            doh_listen = "127.0.0.1:8443"
+            tls_cert = "/etc/ferrous/cert.pem"
+            tls_key = "/etc/ferrous/key.pem"
+            "#
+        ))
+        .expect("valid tls config");
+        assert_eq!(
+            config.tls_listen,
+            Some("127.0.0.1:8530".parse().expect("addr"))
+        );
+        assert_eq!(config.doh_path, DEFAULT_DOH_PATH);
+    }
+
+    #[test]
+    fn rejects_tls_listener_without_material() {
+        let err =
+            parse(&format!("{BASICS}\ntls_listen = \"127.0.0.1:8530\"")).expect_err("missing cert");
+        assert!(matches!(err, Error::Config(m) if m.contains("tls_cert")));
+    }
+
+    #[test]
+    fn rejects_material_without_listener() {
+        let err = parse(&format!(
+            r#"{BASICS}
+            tls_cert = "/etc/ferrous/cert.pem"
+            tls_key = "/etc/ferrous/key.pem"
+            "#
+        ))
+        .expect_err("orphan cert");
+        assert!(matches!(err, Error::Config(m) if m.contains("without")));
+    }
+
+    #[test]
+    fn rejects_bad_doh_path() {
+        for path in ["dns-query", "/dns-query/", "/"] {
+            let err = parse(&format!(
+                r#"{BASICS}
+                doh_path = "{path}"
+                "#
+            ))
+            .expect_err("bad doh path");
+            assert!(matches!(err, Error::Config(m) if m.contains("doh_path")));
         }
     }
 }

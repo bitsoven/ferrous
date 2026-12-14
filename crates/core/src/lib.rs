@@ -9,6 +9,7 @@ pub mod error;
 pub mod lists;
 mod querylog;
 mod server;
+mod tls;
 mod upstream;
 
 pub use config::Config;
