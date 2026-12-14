@@ -1,26 +1,9 @@
 // Thin fetch wrapper for the Ferrous admin API (same-origin, relative /api only).
-const TOKEN_KEY = 'ferrous.token';
+// Auth uses the HttpOnly session cookie, which fetch sends automatically.
 let unauthorizedHandler = null;
 
 export function onUnauthorized(fn) {
   unauthorizedHandler = fn;
-}
-
-export function getToken() {
-  try {
-    return localStorage.getItem(TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function setToken(token) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Storage can be unavailable (private mode); the token just won't persist.
-  }
 }
 
 export class ApiError extends Error {
@@ -31,10 +14,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body } = {}) {
+async function request(path, { method = 'GET', body, redirectOn401 = true } = {}) {
   const headers = { Accept: 'application/json' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   let res;
@@ -42,6 +23,7 @@ async function request(path, { method = 'GET', body } = {}) {
     res = await fetch(`/api${path}`, {
       method,
       headers,
+      credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -63,7 +45,8 @@ async function request(path, { method = 'GET', body } = {}) {
       (data && typeof data.error === 'string' && data.error) ||
       (text && text.trim().slice(0, 200)) ||
       `Request failed (HTTP ${res.status})`;
-    if (res.status === 401) unauthorizedHandler?.();
+    // Login and change-password use 401 for bad credentials, not an expired session.
+    if (res.status === 401 && redirectOn401) unauthorizedHandler?.();
     throw new ApiError(message, res.status);
   }
   return data;
@@ -205,6 +188,30 @@ function query(params) {
 const idOf = (id) => encodeURIComponent(String(id));
 
 export const api = {
+  session() {
+    return request('/auth/session', { redirectOn401: false });
+  },
+
+  login(username, password) {
+    return request('/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      redirectOn401: false,
+    });
+  },
+
+  logout() {
+    return request('/auth/logout', { method: 'POST', redirectOn401: false });
+  },
+
+  changePassword(currentPassword, newPassword) {
+    return request('/auth/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+      redirectOn401: false,
+    });
+  },
+
   async status() {
     const d = (await request('/status')) || {};
     return {

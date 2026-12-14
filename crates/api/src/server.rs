@@ -6,14 +6,16 @@ use axum::{
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::{Backend, auth::require_auth, guardian, handlers};
+use crate::{Backend, auth::require_auth, guardian, handlers, session};
 
 /// HTTP API configuration.
 // No `Debug` derive: `token` is a secret and must not be formatted into logs.
 #[derive(Clone, Default)]
 pub struct ApiConfig {
-    /// When set, `/api/*` requires `Authorization: Bearer <token>`.
+    /// When set, `/api/*` also accepts `Authorization: Bearer <token>`.
     pub token: Option<String>,
+    /// When true, `/api/*` requires a session cookie or bearer token.
+    pub require_login: bool,
     /// When set, static UI files are served from this directory at `/`.
     pub ui_dir: Option<PathBuf>,
 }
@@ -22,6 +24,7 @@ pub struct ApiConfig {
 pub(crate) struct AppState {
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) token: Option<String>,
+    pub(crate) require_login: bool,
 }
 
 /// Builds the API router, optionally adding auth and the static UI fallback.
@@ -29,13 +32,17 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
     let state = AppState {
         backend,
         token: config.token,
+        require_login: config.require_login,
     };
     let protected = api_routes()
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
-    // Public endpoints stay outside the bearer-auth layer.
+    // Public endpoints stay outside the bearer/session-auth layer.
     let public = Router::new()
         .route("/api/time-requests", post(guardian::create_time_request))
+        .route("/api/auth/login", post(session::login))
+        .route("/api/auth/logout", post(session::logout))
+        .route("/api/auth/session", get(session::get_session))
         .with_state(state);
     let api = protected.merge(public);
     let app = match config.ui_dir {
@@ -87,6 +94,7 @@ fn api_routes() -> Router<AppState> {
             "/api/time-requests/{id}/deny",
             post(guardian::deny_time_request),
         )
+        .route("/api/auth/password", post(session::change_password))
 }
 
 /// Binds `listen`, serves the router, and shuts down gracefully when `shutdown` resolves.

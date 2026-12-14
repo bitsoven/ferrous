@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use crate::{
     ApiError, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
     NewList, NewQuota, NewTimeRequest, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView,
-    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
+    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UserView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -40,4 +40,13 @@ pub trait Backend: Send + Sync + 'static {
         client_ip: String,
         new: NewTimeRequest,
     ) -> Result<TimeRequestView, ApiError>;
+    async fn login(&self, username: String, password: String) -> Result<SessionView, ApiError>;
+    async fn session_user(&self, token: String) -> Result<Option<UserView>, ApiError>;
+    async fn logout(&self, token: String) -> Result<(), ApiError>;
+    async fn change_password(
+        &self,
+        user_id: i64,
+        current: String,
+        new: String,
+    ) -> Result<(), ApiError>;
 }

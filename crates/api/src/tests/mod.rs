@@ -6,6 +6,7 @@ mod guardian;
 mod lists;
 mod query;
 mod server;
+mod session;
 
 use std::{net::SocketAddr, sync::Arc};
 

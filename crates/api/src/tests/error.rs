@@ -22,6 +22,11 @@ async fn api_error_maps_status_and_json_body() {
     let cases = [
         (ApiError::NotFound, StatusCode::NOT_FOUND, "not found"),
         (
+            ApiError::Unauthorized,
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        ),
+        (
             ApiError::Invalid("bad input".into()),
             StatusCode::BAD_REQUEST,
             "invalid: bad input",

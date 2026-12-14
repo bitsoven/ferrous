@@ -1,6 +1,6 @@
 import './app.css';
 
-// Public device page: talks to the unauthenticated POST /api/time-requests and never reads or sends the admin token.
+// Public device page: talks to the unauthenticated POST /api/time-requests with no admin credentials.
 const form = document.getElementById('request-form');
 const categoryInput = document.getElementById('category');
 const minutesInput = document.getElementById('minutes');

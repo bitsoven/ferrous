@@ -21,6 +21,7 @@ use crate::source;
 use crate::state::Store;
 use views::{api, client_view, count_item, day_stat, list_view};
 
+mod auth;
 mod guardian;
 mod views;
 
@@ -367,6 +368,31 @@ impl Backend for ApiBackend {
         new: ferrous_api::NewTimeRequest,
     ) -> Result<ferrous_api::TimeRequestView, ApiError> {
         self.create_time_request_api(client_ip, new).await
+    }
+
+    async fn login(
+        &self,
+        username: String,
+        password: String,
+    ) -> Result<ferrous_api::SessionView, ApiError> {
+        self.login_api(username, password).await
+    }
+
+    async fn session_user(&self, token: String) -> Result<Option<ferrous_api::UserView>, ApiError> {
+        self.session_user_api(token).await
+    }
+
+    async fn logout(&self, token: String) -> Result<(), ApiError> {
+        self.logout_api(token).await
+    }
+
+    async fn change_password(
+        &self,
+        user_id: i64,
+        current: String,
+        new: String,
+    ) -> Result<(), ApiError> {
+        self.change_password_api(user_id, current, new).await
     }
 }
 

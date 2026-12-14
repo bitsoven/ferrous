@@ -15,6 +15,7 @@ fn app_with_token(token: Option<&str>) -> (Arc<FakeBackend>, Router) {
         backend.clone(),
         ApiConfig {
             token: token.map(str::to_owned),
+            require_login: token.is_some(),
             ui_dir: None,
         },
     );

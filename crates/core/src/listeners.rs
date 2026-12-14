@@ -190,6 +190,20 @@ pub(crate) fn start_api(
     let probe = std::net::TcpListener::bind(addr).map_err(|source| Error::Bind { addr, source })?;
     drop(probe);
 
+    let users = store.user_count()?;
+    let require_login = config.api_token.is_some() || users > 0;
+    if !addr.ip().is_loopback() && !require_login {
+        return Err(Error::Config(
+            "a non-loopback api_listen needs api_token or a user account (ferrous users add)"
+                .into(),
+        ));
+    }
+    if !require_login {
+        tracing::warn!(
+            "admin API has no users or token and is only reachable on loopback; create one with `ferrous users add`"
+        );
+    }
+
     let backend: Arc<dyn ferrous_api::Backend> = Arc::new(crate::backend::ApiBackend::new(
         store,
         filter,
@@ -202,6 +216,7 @@ pub(crate) fn start_api(
     let api_config = ferrous_api::ApiConfig {
         token: config.api_token.clone(),
         ui_dir: config.ui_dir.clone(),
+        require_login,
     };
     let (shutdown, wait) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {

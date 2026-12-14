@@ -143,8 +143,29 @@ cd ui && npm ci && npm run build   # writes ui/dist
 ```
 
 Open `http://127.0.0.1:5301/` for the dashboard, lists, clients, query log and
-stats. A non-loopback `api_listen` refuses to start without `api_token`. Client
-entries assign lists by source IP; IPs with no entry use every enabled list.
+stats. Client entries assign lists by source IP; IPs with no entry use every
+enabled list.
+
+Admin access is username/password (Argon2id hashes, HttpOnly `SameSite=Strict`
+session cookie, seven days, logout in the UI):
+
+```sh
+ferrous users add    --state-db /var/lib/ferrous/state.db --username admin
+ferrous users passwd --state-db /var/lib/ferrous/state.db --username admin
+ferrous users list   --state-db /var/lib/ferrous/state.db
+```
+
+For containers and scripts, `--password-stdin` reads the password from stdin
+(no confirmation prompt) instead of a TTY prompt.
+
+If you were using `api_token` only, the UI will now ask for a username and
+password you have not created yet — run `ferrous users add` once; the token keeps
+working for scripts.
+
+A non-loopback `api_listen` refuses to start unless there is at least one user
+or an `api_token`. With neither, the API is usable only from loopback and logs a
+warning. `api_token` remains supported as a bearer token for scripts and
+automation; the UI uses the session cookie and never stores the token.
 
 Guardian Mode lives in the same UI: the Guardian tab has the household pause
 switch, alert info and pending time requests; per-client pause toggles and

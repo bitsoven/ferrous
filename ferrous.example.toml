@@ -57,7 +57,8 @@ cache_capacity = 10000
 # in-memory state, API disabled). Build the UI first: cd ui && npm ci && npm run build
 # state_db = "/var/lib/ferrous/state.db"
 # api_listen = "127.0.0.1:5301"
-# A non-loopback api_listen requires api_token.
+# A non-loopback api_listen needs api_token or a user account
+# (`ferrous users add --state-db <path> --username admin`).
 # api_token = "replace-with-a-long-random-token"
 # ui_dir = "ui/dist"
 

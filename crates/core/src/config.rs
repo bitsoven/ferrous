@@ -325,14 +325,6 @@ impl Config {
         {
             return Err(Error::Config("api_token must not be empty".into()));
         }
-        if let Some(addr) = self.api_listen
-            && !addr.ip().is_loopback()
-            && self.api_token.is_none()
-        {
-            return Err(Error::Config(
-                "a non-loopback api_listen requires api_token".into(),
-            ));
-        }
         if let Some(dir) = &self.ui_dir
             && !dir.join("index.html").is_file()
         {

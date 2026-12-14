@@ -4,6 +4,8 @@
 //! encrypted transport, persistent admin state behind the REST API, and
 //! Guardian Mode (pauses, usage quotas, time requests, attempt alerts).
 
+mod auth;
+mod auth_store;
 mod backend;
 mod cache;
 pub mod config;
@@ -28,6 +30,7 @@ mod upstream_tls;
 mod wg;
 mod wg_bridge;
 
+pub use auth::{UserRow, hash_password, validate_password, validate_username};
 pub use config::Config;
 pub use endpoint::Upstream;
 pub use error::{Error, Result};

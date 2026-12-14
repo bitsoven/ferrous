@@ -38,7 +38,7 @@ volumes:
 #   state_db = "/data/state.db"
 #   query_log = "/data/queries.db"
 #   api_listen = "0.0.0.0:5301"
-#   api_token = "replace-with-a-long-random-token"
+#   api_token = "replace-with-a-long-random-token"   # optional, for scripts
 #   ui_dir = "/usr/share/ferrous/ui"
 #
 #   [wireguard]
@@ -49,6 +49,9 @@ volumes:
 #   public_key = "<phone public key>"
 #   tunnel_ip = "10.64.0.2"
 #   name = "Phone"
+#
+# The UI logs in with a username/password. Create the first user with:
+#   docker compose run --rm ferrous users add --state-db /data/state.db --username admin
 #
 # To expose the admin UI only on host loopback, publish "127.0.0.1:5301:5301";
 # api_listen inside the container must still be 0.0.0.0:5301 and therefore

@@ -107,9 +107,12 @@ docker run --rm -p 53:5353/udp -p 53:5353/tcp -p 5301:5301/tcp -p 51820:51820/ud
 
 Or edit `docker-compose.yml` (it uses `ghcr.io/bitsoven/ferrous:latest` as a
 placeholder image; replace it with `ferrous:local` or your own registry tag),
-create `ferrous.toml` (`cp ferrous.example.toml ferrous.toml`), and run:
+create `ferrous.toml` (`cp ferrous.example.toml ferrous.toml`), create an admin
+user, and run:
 
 ```sh
+docker compose run --rm ferrous users add --state-db /data/state.db \
+  --username admin --password-stdin   # or omit the flag to be prompted
 docker compose up -d
 docker compose logs -f ferrous
 ```

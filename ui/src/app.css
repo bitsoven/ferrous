@@ -709,7 +709,7 @@ th.num {
   border-radius: 999px;
 }
 
-/* ---------- Token prompt ---------- */
+/* ---------- Dialogs ---------- */
 .overlay {
   position: fixed;
   inset: 0;
@@ -738,6 +738,109 @@ th.num {
   width: 100%;
 }
 
+/* ---------- Auth & account ---------- */
+.auth-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem 1rem;
+}
+
+.auth-card {
+  width: min(400px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.auth-card input[type='text'],
+.auth-card input[type='password'] {
+  width: 100%;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+
+.auth-brand strong {
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+
+.auth-title {
+  font-size: 1.25rem;
+}
+
+.account {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.account summary {
+  list-style: none;
+  min-width: 0;
+}
+
+.account summary::-webkit-details-marker {
+  display: none;
+}
+
+.account-trigger {
+  gap: 0.25rem;
+}
+
+.account-user {
+  display: inline-block;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  z-index: 20;
+  min-width: 11rem;
+  padding: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+}
+
+.account-menu button {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 550;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  min-height: 2.2rem;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.account-menu button:hover {
+  background: var(--surface-2);
+}
+
 /* ---------- Small screens ---------- */
 @media (max-width: 600px) {
   main {
@@ -759,6 +862,14 @@ th.num {
 
   .topbar-inner {
     padding: 0.55rem 0.7rem;
+  }
+
+  .account-user {
+    max-width: 7rem;
+  }
+
+  .brand-sub {
+    display: none;
   }
 
   .btn,

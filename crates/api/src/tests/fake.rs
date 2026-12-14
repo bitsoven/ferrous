@@ -5,13 +5,15 @@ use std::{
 
 use async_trait::async_trait;
 
+pub(crate) mod auth;
 mod guardian;
+mod query;
 
 use crate::{
-    ApiError, Backend, ClientPatch, ClientView, CountItem, DayStat, GuardianPatch, GuardianView,
-    ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest, QueryEntry, QueryLogPage,
-    QueryLogQuery, QuotaPatch, QuotaView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView,
+    ApiError, Backend, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView,
+    NewClient, NewList, NewQuota, NewTimeRequest, QueryLogPage, QueryLogQuery, QuotaPatch,
+    QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
+    UserView,
 };
 
 #[derive(Clone)]
@@ -21,6 +23,10 @@ pub(crate) struct FakeState {
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
     next_id: i64,
+    pub(crate) password: String,
+    pub(crate) session_active: bool,
+    pub(crate) logout_calls: Vec<String>,
+    pub(crate) password_changes: Vec<(i64, String, String)>,
     pub(crate) refresh_count: usize,
     pub(crate) last_query_log: Option<QueryLogQuery>,
     pub(crate) last_stats: Option<StatsQuery>,
@@ -48,6 +54,10 @@ impl FakeBackend {
                     seed_time_request(3, "pending", None),
                 ],
                 next_id: 100,
+                password: "secret".into(),
+                session_active: true,
+                logout_calls: Vec::new(),
+                password_changes: Vec::new(),
                 refresh_count: 0,
                 last_query_log: None,
                 last_stats: None,
@@ -280,64 +290,11 @@ impl Backend for FakeBackend {
     }
 
     async fn query_log(&self, query: QueryLogQuery) -> Result<QueryLogPage, ApiError> {
-        self.lock().last_query_log = Some(query.clone());
-        let mut entries = vec![
-            QueryEntry {
-                ts: 1_700_000_100,
-                client: "192.168.1.10".into(),
-                name: "ads.example.com".into(),
-                qtype: 1,
-                rcode: 3,
-                blocked: true,
-                latency_us: 120,
-                category: Some("ads".into()),
-                reason: Some("blocklist".into()),
-            },
-            QueryEntry {
-                ts: 1_700_000_101,
-                client: "192.168.1.11".into(),
-                name: "example.org".into(),
-                qtype: 28,
-                rcode: 0,
-                blocked: false,
-                latency_us: 340,
-                category: None,
-                reason: None,
-            },
-        ];
-        if let Some(blocked) = query.blocked {
-            entries.retain(|entry| entry.blocked == blocked);
-        }
-        if let Some(client) = query.client.as_deref() {
-            entries.retain(|entry| entry.client == client);
-        }
-        Ok(QueryLogPage {
-            total: entries.len() as u64,
-            entries,
-        })
+        query::query_log(self, query)
     }
 
     async fn stats(&self, query: StatsQuery) -> Result<StatsView, ApiError> {
-        self.lock().last_stats = Some(query.clone());
-        let days = query.days.unwrap_or(7);
-        let days = (0..days)
-            .map(|index| DayStat {
-                date: format!("2026-01-{:02}", index + 1),
-                total: 10,
-                blocked: 2,
-            })
-            .collect();
-        Ok(StatsView {
-            days,
-            top_blocked: vec![CountItem {
-                key: "ads.example.com".into(),
-                count: 7,
-            }],
-            top_clients: vec![CountItem {
-                key: "192.168.1.10".into(),
-                count: 9,
-            }],
-        })
+        query::stats(self, query)
     }
 
     async fn guardian(&self) -> Result<GuardianView, ApiError> {
@@ -381,5 +338,26 @@ impl Backend for FakeBackend {
         new: NewTimeRequest,
     ) -> Result<TimeRequestView, ApiError> {
         guardian::create_time_request(self, client_ip, new)
+    }
+
+    async fn login(&self, username: String, password: String) -> Result<SessionView, ApiError> {
+        auth::login(self, username, password)
+    }
+
+    async fn session_user(&self, token: String) -> Result<Option<UserView>, ApiError> {
+        auth::session_user(self, token)
+    }
+
+    async fn logout(&self, token: String) -> Result<(), ApiError> {
+        auth::logout(self, token)
+    }
+
+    async fn change_password(
+        &self,
+        user_id: i64,
+        current: String,
+        new: String,
+    ) -> Result<(), ApiError> {
+        auth::change_password(self, user_id, current, new)
     }
 }

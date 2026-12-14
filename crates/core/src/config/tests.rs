@@ -280,15 +280,16 @@ fn rejects_api_without_state_db() {
 }
 
 #[test]
-fn rejects_public_api_without_token() {
-    let err = parse(&format!(
+fn public_api_without_token_is_allowed_at_parse_time() {
+    // Whether a user account exists is only known once the state DB is open, so
+    // the non-loopback requirement is enforced at startup (listeners::start_api).
+    parse(&format!(
         r#"{BASICS}
             state_db = "/tmp/ferrous-state.db"
             api_listen = "0.0.0.0:5301"
             "#
     ))
-    .expect_err("exposed without token");
-    assert!(matches!(err, Error::Config(m) if m.contains("api_token")));
+    .expect("startup owns the token/user requirement");
 }
 
 #[test]

@@ -15,6 +15,7 @@ fn protected_app(token: Option<&str>) -> Router {
         backend,
         ApiConfig {
             token: token.map(str::to_owned),
+            require_login: token.is_some(),
             ui_dir: None,
         },
     )
@@ -160,6 +161,7 @@ async fn static_ui_is_served_at_root_without_auth() {
         FakeBackend::new(),
         ApiConfig {
             token: Some("s3cret".into()),
+            require_login: true,
             ui_dir: Some(dir.path().to_path_buf()),
         },
     );

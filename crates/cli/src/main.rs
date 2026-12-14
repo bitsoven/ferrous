@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use ferrous_core::{
-    Config, ImportReport, Result, Store, import_adguard, import_adlists_file, import_pihole,
+    Config, Error, ImportReport, Result, Store, hash_password, import_adguard, import_adlists_file,
+    import_pihole, validate_password, validate_username,
 };
 
 /// Ferrous — DNS filtering for the household.
@@ -40,6 +41,40 @@ enum Command {
         #[arg(long, value_name = "PATH")]
         state_db: PathBuf,
     },
+    /// Manage admin users for the web UI and API.
+    Users {
+        #[command(subcommand)]
+        command: UsersCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum UsersCommand {
+    /// Create a user (prompts for a password).
+    Add {
+        #[arg(long, value_name = "PATH")]
+        state_db: PathBuf,
+        #[arg(long)]
+        username: String,
+        /// Read the password from stdin instead of prompting (no confirmation).
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Change a user's password (prompts for a new one).
+    Passwd {
+        #[arg(long, value_name = "PATH")]
+        state_db: PathBuf,
+        #[arg(long)]
+        username: String,
+        /// Read the new password from stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// List configured users.
+    List {
+        #[arg(long, value_name = "PATH")]
+        state_db: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -61,6 +96,7 @@ async fn main() -> std::process::ExitCode {
             adlists,
             state_db,
         }) => run_import(pihole, adguard, adlists, state_db),
+        Some(Command::Users { command }) => run_users(command),
         None => run_server(cli.config).await,
     };
 
@@ -117,4 +153,71 @@ fn print_report(label: &str, report: ImportReport) {
     for warning in &report.warnings {
         println!("  warning: {warning}");
     }
+}
+
+fn run_users(command: UsersCommand) -> Result<()> {
+    match command {
+        UsersCommand::Add {
+            state_db,
+            username,
+            password_stdin,
+        } => {
+            validate_username(&username).map_err(Error::Config)?;
+            let password = if password_stdin {
+                read_stdin_password()?
+            } else {
+                read_new_password()?
+            };
+            let store = Store::open(Some(&state_db))?;
+            let hash = hash_password(&password).map_err(Error::Config)?;
+            let user = store.create_user(&username, &hash)?;
+            println!("user `{}` created in {}", user.username, state_db.display());
+        }
+        UsersCommand::Passwd {
+            state_db,
+            username,
+            password_stdin,
+        } => {
+            let store = Store::open(Some(&state_db))?;
+            let Some((user, _)) = store.user_by_name(&username)? else {
+                return Err(Error::NotFound);
+            };
+            let password = if password_stdin {
+                read_stdin_password()?
+            } else {
+                read_new_password()?
+            };
+            let hash = hash_password(&password).map_err(Error::Config)?;
+            store.set_user_password(user.id, &hash)?;
+            println!("password updated for `{}`", user.username);
+        }
+        UsersCommand::List { state_db } => {
+            let store = Store::open(Some(&state_db))?;
+            for user in store.users()? {
+                println!("{}\t{}", user.id, user.username);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prompts twice without echo, then applies the password policy.
+fn read_new_password() -> Result<String> {
+    let password = rpassword::prompt_password("Password: ")?;
+    let confirm = rpassword::prompt_password("Repeat password: ")?;
+    if password != confirm {
+        return Err(Error::Config("passwords do not match".into()));
+    }
+    validate_password(&password).map_err(Error::Config)?;
+    Ok(password)
+}
+
+/// Reads one line from stdin without prompting; for containers and scripts.
+fn read_stdin_password() -> Result<String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    let password = line.trim_end_matches(['\r', '\n']).to_string();
+    validate_password(&password).map_err(Error::Config)?;
+    Ok(password)
 }
