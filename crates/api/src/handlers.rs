@@ -11,8 +11,9 @@ use axum::{
 use crate::{
     ApiError,
     dto::{
-        ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList, QueryLogPage,
-        QueryLogQuery, StatsQuery, StatsView, StatusView, UpdateView,
+        ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView, ListPatch,
+        ListView, NewClient, NewList, QueryLogPage, QueryLogQuery, ServiceView, ServicesUpdate,
+        StatsQuery, StatsView, StatusView, UpdateView,
     },
     server::AppState,
 };
@@ -38,6 +39,45 @@ pub(crate) async fn get_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateView>, ApiError> {
     Ok(Json(state.backend.check_update().await?))
+}
+
+pub(crate) async fn get_devices(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<DeviceView>>, ApiError> {
+    Ok(Json(state.backend.devices().await?))
+}
+
+pub(crate) async fn patch_device(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    payload: Result<Json<DevicePatch>, JsonRejection>,
+) -> Result<Json<DeviceView>, ApiError> {
+    let Json(patch) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.patch_device(key, patch).await?))
+}
+
+pub(crate) async fn get_services(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ServiceView>>, ApiError> {
+    Ok(Json(state.backend.services().await?))
+}
+
+pub(crate) async fn put_services(
+    State(state): State<AppState>,
+    payload: Result<Json<ServicesUpdate>, JsonRejection>,
+) -> Result<Json<Vec<ServiceView>>, ApiError> {
+    let Json(update) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.set_services(update).await?))
+}
+
+pub(crate) async fn put_client_services(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+    payload: Result<Json<ClientServicesUpdate>, JsonRejection>,
+) -> Result<Json<ClientView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    let Json(update) = payload.map_err(invalid)?;
+    Ok(Json(state.backend.set_client_services(id, update).await?))
 }
 
 pub(crate) async fn get_lists(

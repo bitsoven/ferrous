@@ -11,9 +11,10 @@ mod query;
 mod wireguard;
 
 use crate::{
-    ApiError, Backend, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView,
-    NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery,
-    QuotaPatch, QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    ApiError, Backend, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
+    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
+    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
+    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
     TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
     WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
@@ -185,6 +186,29 @@ impl Backend for FakeBackend {
             return Err(error.clone());
         }
         Ok(state.update.clone())
+    }
+    async fn devices(&self) -> Result<Vec<DeviceView>, ApiError> {
+        Ok(Vec::new())
+    }
+    async fn patch_device(
+        &self,
+        _key: String,
+        _patch: DevicePatch,
+    ) -> Result<DeviceView, ApiError> {
+        Err(ApiError::NotFound)
+    }
+    async fn services(&self) -> Result<Vec<ServiceView>, ApiError> {
+        Ok(Vec::new())
+    }
+    async fn set_services(&self, _update: ServicesUpdate) -> Result<Vec<ServiceView>, ApiError> {
+        Ok(Vec::new())
+    }
+    async fn set_client_services(
+        &self,
+        _client_id: i64,
+        _update: ClientServicesUpdate,
+    ) -> Result<ClientView, ApiError> {
+        Err(ApiError::NotFound)
     }
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {
         Ok(self.lock().lists.clone())

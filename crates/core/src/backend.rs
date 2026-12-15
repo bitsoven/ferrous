@@ -23,7 +23,9 @@ use crate::wg_manager::WireguardManager;
 use views::{api, client_view, count_item, day_stat, list_view};
 
 mod auth;
+mod devices;
 mod guardian;
+mod services;
 mod update;
 mod views;
 mod wireguard;
@@ -106,6 +108,37 @@ impl Backend for ApiBackend {
 
     async fn check_update(&self) -> Result<UpdateView, ApiError> {
         self.check_update_api().await
+    }
+
+    async fn devices(&self) -> Result<Vec<ferrous_api::DeviceView>, ApiError> {
+        self.devices_api().await
+    }
+
+    async fn patch_device(
+        &self,
+        key: String,
+        patch: ferrous_api::DevicePatch,
+    ) -> Result<ferrous_api::DeviceView, ApiError> {
+        self.patch_device_api(key, patch).await
+    }
+
+    async fn services(&self) -> Result<Vec<ferrous_api::ServiceView>, ApiError> {
+        self.services_api().await
+    }
+
+    async fn set_services(
+        &self,
+        update: ferrous_api::ServicesUpdate,
+    ) -> Result<Vec<ferrous_api::ServiceView>, ApiError> {
+        self.set_services_api(update).await
+    }
+
+    async fn set_client_services(
+        &self,
+        client_id: i64,
+        update: ferrous_api::ClientServicesUpdate,
+    ) -> Result<ferrous_api::ClientView, ApiError> {
+        self.set_client_services_api(client_id, update).await
     }
 
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {

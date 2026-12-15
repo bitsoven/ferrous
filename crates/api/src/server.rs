@@ -58,6 +58,16 @@ fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/status", get(handlers::get_status))
         .route("/api/update", get(handlers::get_update))
+        .route("/api/devices", get(handlers::get_devices))
+        .route("/api/devices/{key}", patch(handlers::patch_device))
+        .route(
+            "/api/services",
+            get(handlers::get_services).put(handlers::put_services),
+        )
+        .route(
+            "/api/clients/{id}/services",
+            put(handlers::put_client_services),
+        )
         .route(
             "/api/lists",
             get(handlers::get_lists).post(handlers::add_list),

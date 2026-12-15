@@ -86,6 +86,19 @@ async fn every_api_route_requires_token() {
     let cases = [
         (Method::GET, "/api/status", None),
         (Method::GET, "/api/update", None),
+        (Method::GET, "/api/devices", None),
+        (
+            Method::PATCH,
+            "/api/devices/mac:aa:bb:cc:dd:ee:ff",
+            Some(json!({ "label": "x" })),
+        ),
+        (Method::GET, "/api/services", None),
+        (Method::PUT, "/api/services", Some(json!({ "enabled": [] }))),
+        (
+            Method::PUT,
+            "/api/clients/1/services",
+            Some(json!({ "override": false, "serviceIds": [] })),
+        ),
         (Method::GET, "/api/lists", None),
         (
             Method::POST,

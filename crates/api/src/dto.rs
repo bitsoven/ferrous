@@ -27,6 +27,103 @@ pub struct UpdateView {
     pub release_url: String,
 }
 
+/// Device types accepted by `PATCH /api/devices/{key}` and the UI.
+pub const DEVICE_TYPES: &[&str] = &[
+    "phone", "tablet", "laptop", "desktop", "tv", "console", "speaker", "iot", "printer", "router",
+    "server", "other",
+];
+
+/// One device discovered on the LAN, by DHCP leases or through WireGuard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    /// Stable identifier: `mac:<mac>` when the MAC is known, else `ip:<ip>`.
+    pub key: String,
+    /// User-assigned label, if any.
+    pub label: Option<String>,
+    /// Hostname from a DHCP lease, if known.
+    pub hostname: Option<String>,
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+    pub vendor: Option<String>,
+    /// One of [`DEVICE_TYPES`].
+    pub device_type: String,
+    /// `user` when `device_type` comes from an override, else `auto`.
+    pub type_source: String,
+    pub online: bool,
+    /// `lan` or `wireguard`.
+    pub connection: String,
+    pub interface: Option<String>,
+    /// Where the device was discovered: neighbor, dhcp, dns, client, wireguard.
+    pub sources: Vec<String>,
+    pub first_seen_unix: Option<i64>,
+    pub last_seen_unix: Option<i64>,
+    pub queries_24h: u64,
+    pub lease_expires_unix: Option<i64>,
+    pub client_id: Option<i64>,
+    pub client_name: Option<String>,
+    pub wireguard_peer_name: Option<String>,
+}
+
+/// `label`: omitted keeps it, empty string clears it, other text sets it.
+/// `device_type`: omitted keeps it, empty string clears the override (auto),
+/// otherwise it must be one of [`DEVICE_TYPES`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePatch {
+    pub label: Option<String>,
+    pub device_type: Option<String>,
+}
+
+/// Local-time window in which a blocked service is active.
+/// `days_mask` bit 0 = Monday .. bit 6 = Sunday, matching Guardian quotas.
+/// Minutes are 0..=1439 for `start_minute` and 1..=1440 for `end_minute`;
+/// `start_minute < end_minute` is a same-day window, `start_minute >
+/// end_minute` wraps past midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSchedule {
+    pub days_mask: u8,
+    pub start_minute: u16,
+    pub end_minute: u16,
+}
+
+/// A built-in service that can be blocked as a unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceView {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub domain_count: usize,
+    pub enabled: bool,
+    pub schedule: Option<ServiceSchedule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnabledService {
+    pub id: String,
+    pub schedule: Option<ServiceSchedule>,
+}
+
+/// `PUT /api/services`: replaces the global enabled set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicesUpdate {
+    pub enabled: Vec<EnabledService>,
+}
+
+/// `PUT /api/clients/{id}/services`: custom set replaces the global set for
+/// that client; `override = false` restores inheriting the global set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientServicesUpdate {
+    #[serde(rename = "override")]
+    pub services_override: bool,
+    pub service_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListView {
