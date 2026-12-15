@@ -261,6 +261,9 @@ pub fn spawn_silent_upstream() -> SocketAddr {
 
 fn mock_reply(request: &Message, ip: Ipv4Addr, ttl: u32) -> Vec<u8> {
     let mut response = Message::response(request.metadata.id, request.metadata.op_code);
+    for query in &request.queries {
+        response.add_query(query.clone());
+    }
     response.metadata.recursion_available = true;
     response.metadata.response_code = ResponseCode::NoError;
     if let Some(query) = request.queries.first() {

@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use ferrous_blocklist::DomainTrie;
 use hickory_proto::op::Message;
-use hickory_proto::rr::rdata::{A, AAAA};
-use hickory_proto::rr::{RData, RecordType};
+use hickory_proto::rr::rdata::svcb::SvcParamValue;
+use hickory_proto::rr::rdata::{A, AAAA, SVCB};
+use hickory_proto::rr::{RData, Record, RecordType};
 
 use super::net::{IpNet, is_private_ip, reverse_lookup_name};
 use super::{DnsSettings, LoadBalance};
@@ -172,8 +173,9 @@ impl RuntimeDns {
             .is_none_or(|limiter| limiter.allow(client, now))
     }
 
-    /// True when an answer carries a private/local A or AAAA for a name not
-    /// exempted by `rebindingProtection.allowedDomains`.
+    /// True when an answer carries a private/local A, AAAA or SVCB/HTTPS IP
+    /// hint for a name not exempted by `rebindingProtection.allowedDomains`.
+    /// Inspects answers, authorities and additionals alike.
     pub(crate) fn rebinding_blocks(&self, name: &str, message: &Message) -> bool {
         let Some(policy) = &self.rebinding else {
             return false;
@@ -181,11 +183,20 @@ impl RuntimeDns {
         if policy.allowed_domains.contains(name) {
             return false;
         }
-        message.answers.iter().any(|record| match &record.data {
-            RData::A(A(ip)) => is_private_ip(IpAddr::V4(*ip)),
-            RData::AAAA(AAAA(ip)) => is_private_ip(IpAddr::V6(*ip)),
-            _ => false,
-        })
+        message
+            .answers
+            .iter()
+            .chain(message.authorities.iter())
+            .chain(message.additionals.iter())
+            .any(record_has_private_ip)
+    }
+
+    /// Rebinding check for a synthesized answer address.
+    pub(crate) fn rebinding_blocks_ip(&self, name: &str, ip: IpAddr) -> bool {
+        let Some(policy) = &self.rebinding else {
+            return false;
+        };
+        !policy.allowed_domains.contains(name) && is_private_ip(ip)
     }
 
     /// Uses the global list and shared fallback (for multi-question or
@@ -272,6 +283,29 @@ impl RateLimiter {
             false
         }
     }
+}
+
+fn record_has_private_ip(record: &Record) -> bool {
+    match &record.data {
+        RData::A(A(ip)) => is_private_ip(IpAddr::V4(*ip)),
+        RData::AAAA(AAAA(ip)) => is_private_ip(IpAddr::V6(*ip)),
+        RData::SVCB(svcb) => svcb_has_private_hint(svcb),
+        RData::HTTPS(https) => svcb_has_private_hint(&https.0),
+        _ => false,
+    }
+}
+
+fn svcb_has_private_hint(svcb: &SVCB) -> bool {
+    svcb.svc_params.iter().any(|(_, value)| match value {
+        SvcParamValue::Ipv4Hint(hints) => {
+            hints.0.iter().any(|A(ip)| is_private_ip(IpAddr::V4(*ip)))
+        }
+        SvcParamValue::Ipv6Hint(hints) => hints
+            .0
+            .iter()
+            .any(|AAAA(ip)| is_private_ip(IpAddr::V6(*ip))),
+        _ => false,
+    })
 }
 
 fn parse_upstreams(label: &str, raw: &[String]) -> Result<Vec<Upstream>> {

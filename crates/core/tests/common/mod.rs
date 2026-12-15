@@ -78,6 +78,9 @@ pub fn spawn_counting_sink(ttl: u32) -> (SocketAddr, Arc<AtomicUsize>) {
 
 fn sink_reply(request: &Message, ttl: u32) -> Vec<u8> {
     let mut response = Message::response(request.metadata.id, request.metadata.op_code);
+    for query in &request.queries {
+        response.add_query(query.clone());
+    }
     response.metadata.recursion_available = true;
     response.metadata.response_code = ResponseCode::NoError;
     if let Some(query) = request.queries.first()

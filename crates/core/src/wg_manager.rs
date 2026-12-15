@@ -2,6 +2,7 @@
 //! changes listen address, DNS IP, server key or the enabled flag.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, oneshot};
@@ -13,6 +14,7 @@ use crate::wg_registry::{PeerRegistry, WireguardInfo, enabled_peers};
 use crate::wg_settings::{self, WireguardSettings};
 
 struct Running {
+    id: u64,
     registry: Arc<PeerRegistry>,
     shutdown: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
@@ -21,7 +23,8 @@ struct Running {
 pub(crate) struct WireguardManager {
     store: Arc<Store>,
     handler: Arc<dyn DnsResolver>,
-    running: Mutex<Option<Running>>,
+    running: Arc<Mutex<Option<Running>>>,
+    next_id: AtomicU64,
 }
 
 impl WireguardManager {
@@ -29,7 +32,8 @@ impl WireguardManager {
         Arc::new(Self {
             store,
             handler,
-            running: Mutex::new(None),
+            running: Arc::new(Mutex::new(None)),
+            next_id: AtomicU64::new(1),
         })
     }
 
@@ -68,8 +72,14 @@ impl WireguardManager {
         let dns_ip = settings.dns_ip.expect("configured");
         let private_key = settings.private_key.expect("configured");
 
-        // Fail before touching any state if the port cannot be bound.
-        std::net::UdpSocket::bind(listen).map_err(|err| format!("cannot bind {listen}: {err}"))?;
+        // Bind once here (std -> tokio) so the endpoint owns a ready socket.
+        let std_socket = std::net::UdpSocket::bind(listen)
+            .map_err(|err| format!("cannot bind {listen}: {err}"))?;
+        std_socket
+            .set_nonblocking(true)
+            .map_err(|err| format!("cannot configure {listen}: {err}"))?;
+        let socket = tokio::net::UdpSocket::from_std(std_socket)
+            .map_err(|err| format!("cannot start {listen}: {err}"))?;
 
         let peers = enabled_peers(&self.store).map_err(|err| err.to_string())?;
         let info = WireguardInfo {
@@ -81,17 +91,22 @@ impl WireguardManager {
         let (shutdown, wait) = oneshot::channel();
         let handler = Arc::clone(&self.handler);
         let config = WgConfig {
-            listen,
             dns_ip,
             private_key,
         };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let running_state = Arc::clone(&self.running);
         let task = tokio::spawn(async move {
-            let result = wg::serve(handler, config, peers_rx, async {
+            let result = wg::serve(socket, handler, config, peers_rx, async {
                 let _ = wait.await;
             })
             .await;
             if let Err(err) = result {
                 tracing::error!(error = %err, "wireguard endpoint stopped");
+                let mut state = running_state.lock().await;
+                if state.as_ref().is_some_and(|running| running.id == id) {
+                    *state = None;
+                }
             }
         });
 
@@ -102,6 +117,7 @@ impl WireguardManager {
             "wireguard endpoint running"
         );
         *running = Some(Running {
+            id,
             registry,
             shutdown,
             task,

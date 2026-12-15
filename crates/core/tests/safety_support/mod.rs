@@ -98,6 +98,9 @@ pub fn spawn_mock_upstream() -> (SocketAddr, SeenQueries) {
                     continue;
                 };
                 let mut response = Message::response(request.metadata.id, request.metadata.op_code);
+                for query in &request.queries {
+                    response.add_query(query.clone());
+                }
                 response.metadata.recursion_available = true;
                 response.metadata.response_code = ResponseCode::NoError;
                 if let Some(query) = request.queries.first() {

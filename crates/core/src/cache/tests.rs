@@ -12,7 +12,7 @@ fn name(s: &str) -> Name {
 }
 
 fn key(s: &str) -> Key {
-    Key::from_request_parts(s, 1, false, false)
+    Key::from_request_parts(s, 1, false, false, true, &[])
 }
 
 fn a_response(ttl: u32) -> Message {
@@ -238,19 +238,33 @@ fn zero_capacity_is_disabled() {
 #[test]
 fn key_normalization_and_bits() {
     assert_eq!(
-        Key::from_request_parts("Example.COM.", 1, false, false),
-        Key::from_request_parts("example.com", 1, false, false)
+        Key::from_request_parts("Example.COM.", 1, false, false, true, &[]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[])
     );
     assert_ne!(
-        Key::from_request_parts("example.com", 1, true, false),
-        Key::from_request_parts("example.com", 1, false, false)
+        Key::from_request_parts("example.com", 1, true, false, true, &[]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[])
     );
     assert_ne!(
-        Key::from_request_parts("example.com", 1, false, true),
-        Key::from_request_parts("example.com", 1, false, false)
+        Key::from_request_parts("example.com", 1, false, true, true, &[]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[])
     );
     assert_ne!(
-        Key::from_request_parts("example.com", 28, false, false),
-        Key::from_request_parts("example.com", 1, false, false)
+        Key::from_request_parts("example.com", 1, false, false, false, &[]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[])
+    );
+    assert_ne!(
+        Key::from_request_parts("example.com", 28, false, false, true, &[]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[])
+    );
+    let cookie_a = vec![(10u16, b"client-a".to_vec())];
+    let cookie_b = vec![(10u16, b"client-b".to_vec())];
+    assert_ne!(
+        Key::from_request_parts("example.com", 1, false, false, true, &cookie_a),
+        Key::from_request_parts("example.com", 1, false, false, true, &cookie_b)
+    );
+    assert_eq!(
+        Key::from_request_parts("example.com", 1, false, false, true, &[(10, b"x".to_vec())]),
+        Key::from_request_parts("example.com", 1, false, false, true, &[(10, b"x".to_vec())])
     );
 }

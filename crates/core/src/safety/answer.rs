@@ -16,8 +16,10 @@ use tracing::{error, warn};
 
 use super::Plan;
 use super::rewrites::REWRITE_TTL;
+use crate::dns_settings::runtime::{self, RuntimeDns};
 use crate::reply::serv_failed;
 use crate::server::Forwarder;
+use crate::server::query::LogFields;
 
 impl Forwarder {
     /// Applies an explicit rewrite or Safe Search before filtering and cache.
@@ -28,16 +30,27 @@ impl Forwarder {
         response_handle: &mut R,
         name: &str,
         qtype: RecordType,
-    ) -> Option<(ResponseInfo, &'static str)> {
+    ) -> Option<(ResponseInfo, LogFields)> {
         let decision = self.safety.decide(name, qtype)?;
-        let info = match &decision.plan {
-            Plan::Address { ip } => send_address(request, response_handle, *ip).await,
-            Plan::Alias { target } => {
-                self.send_alias(request, response_handle, target, qtype)
-                    .await
+        let settings = runtime::current(&self.dns);
+        match &decision.plan {
+            Plan::Address { ip } => {
+                if settings.rebinding_blocks_ip(name, *ip) {
+                    return Some(self.refuse_rebinding(request, response_handle).await);
+                }
+                let info = send_address(request, response_handle, *ip).await;
+                Some((info, LogFields::rewritten(decision.reason)))
             }
-        };
-        Some((info, decision.reason))
+            Plan::Alias { target } => {
+                match self
+                    .send_alias(request, response_handle, target, qtype, &settings)
+                    .await
+                {
+                    Ok(info) => Some((info, LogFields::rewritten(decision.reason))),
+                    Err(()) => Some(self.refuse_rebinding(request, response_handle).await),
+                }
+            }
+        }
     }
 
     async fn send_alias<R: ResponseHandler>(
@@ -46,13 +59,14 @@ impl Forwarder {
         response_handle: &mut R,
         target: &str,
         qtype: RecordType,
-    ) -> ResponseInfo {
+        settings: &RuntimeDns,
+    ) -> std::result::Result<ResponseInfo, ()> {
         let Some(query) = request.queries.queries().first() else {
-            return serv_failed(request);
+            return Ok(serv_failed(request));
         };
         let Some(target_name) = Name::from_str(&format!("{target}.")).ok() else {
             warn!(target, "rewrite target is not a valid DNS name");
-            return serv_failed(request);
+            return Ok(serv_failed(request));
         };
         let original = query.original().name().clone();
         let mut answers = vec![Record::from_rdata(
@@ -68,6 +82,10 @@ impl Forwarder {
         {
             match self.resolve_alias(&synthetic).await {
                 Ok(message) => {
+                    let target_key = target.trim_end_matches('.').to_ascii_lowercase();
+                    if settings.rebinding_blocks(&target_key, &message) {
+                        return Err(());
+                    }
                     answers.extend(
                         message
                             .answers
@@ -81,7 +99,7 @@ impl Forwarder {
             }
         }
 
-        send_response(request, response_handle, answers).await
+        Ok(send_response(request, response_handle, answers).await)
     }
 }
 

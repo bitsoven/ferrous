@@ -23,6 +23,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::error::{Error, Result};
+use crate::upstream::{ExpectedQuery, decode_expected};
 
 /// 5-second deadline for each connect, handshake, write and read phase.
 #[cfg(not(test))]
@@ -81,6 +82,7 @@ impl DotClient {
         addr: SocketAddr,
         server_name: &str,
         query: &[u8],
+        expected: &ExpectedQuery,
     ) -> Result<Message> {
         let connector = self
             .connector
@@ -102,7 +104,10 @@ impl DotClient {
         with_deadline(addr, stream.write_all(&framed)).await?;
 
         let response = with_deadline(addr, read_frame(&mut stream)).await?;
-        decode(addr, &response)
+        decode_expected(&response, expected).map_err(|reason| Error::UpstreamBadReply {
+            upstream: addr,
+            reason,
+        })
     }
 }
 
@@ -113,13 +118,6 @@ impl DotClient {
 #[allow(deprecated)]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
-}
-
-fn decode(upstream: SocketAddr, bytes: &[u8]) -> Result<Message> {
-    Message::from_vec(bytes).map_err(|_| Error::UpstreamBadReply {
-        upstream,
-        reason: "response did not decode",
-    })
 }
 
 /// Reads one length-prefixed DNS message (RFC 1035 §4.2.2).
@@ -191,11 +189,18 @@ mod tests {
         message.to_vec().expect("query encodes")
     }
 
+    fn expected(query: &[u8]) -> ExpectedQuery {
+        ExpectedQuery::from_message(&Message::from_vec(query).expect("query decodes"))
+    }
+
     fn reply_to(query: &[u8]) -> Vec<u8> {
         let request = Message::from_vec(query).expect("query decodes");
         let mut response = Message::response(request.metadata.id, request.metadata.op_code);
         response.metadata.recursion_available = true;
         response.metadata.response_code = ResponseCode::NoError;
+        for query in &request.queries {
+            response.add_query(query.clone());
+        }
         let name = request.queries[0].name().clone();
         response.add_answer(Record::from_rdata(name, 60, RData::A(A(ANSWER))));
         response.to_vec().expect("response encodes")
@@ -279,8 +284,9 @@ mod tests {
         let (addr, roots) = spawn_server(Behaviour::Reply).await;
         let client = DotClient::with_roots(roots);
 
+        let query = test_query();
         let message = client
-            .exchange(addr, "localhost", &test_query())
+            .exchange(addr, "localhost", &query, &expected(&query))
             .await
             .expect("exchange");
 
@@ -295,8 +301,9 @@ mod tests {
         let (addr, roots) = spawn_server(Behaviour::Reply).await;
         let client = DotClient::with_roots(roots);
 
+        let query = test_query();
         let err = client
-            .exchange(addr, "wrong.example", &test_query())
+            .exchange(addr, "wrong.example", &query, &expected(&query))
             .await
             .expect_err("name mismatch must fail");
 
@@ -309,8 +316,9 @@ mod tests {
         let client = DotClient::with_roots(roots);
 
         let started = std::time::Instant::now();
+        let query = test_query();
         let err = client
-            .exchange(addr, "localhost", &test_query())
+            .exchange(addr, "localhost", &query, &expected(&query))
             .await
             .expect_err("silent server must time out");
 
@@ -330,7 +338,10 @@ mod tests {
         let (addr, roots) = spawn_server(Behaviour::Truncated).await;
         let client = DotClient::with_roots(roots);
 
-        let result = client.exchange(addr, "localhost", &test_query()).await;
+        let query = test_query();
+        let result = client
+            .exchange(addr, "localhost", &query, &expected(&query))
+            .await;
 
         assert!(result.is_err(), "partial frame must not decode");
     }
@@ -342,7 +353,7 @@ mod tests {
         let oversized = vec![0u8; usize::from(u16::MAX) + 1];
 
         let err = client
-            .exchange(addr, "localhost", &oversized)
+            .exchange(addr, "localhost", &oversized, &expected(&test_query()))
             .await
             .expect_err("oversized query must fail");
 

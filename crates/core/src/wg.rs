@@ -11,7 +11,8 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use etherparse::{NetSlice, PacketBuilder, SlicedPacket, TransportSlice};
 use tokio::net::UdpSocket;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 
 const MAX_DATAGRAM: usize = 65_536;
@@ -21,6 +22,10 @@ const WG_DATA_OVERHEAD: usize = 32;
 /// encapsulated reply still fits in one UDP datagram.
 const MAX_DNS_REPLY: usize = 65_507 - WG_DATA_OVERHEAD - 20 - 8;
 const TIMER_TICK: Duration = Duration::from_millis(250);
+/// Upper bound on in-flight upstream resolutions spawned by the tunnel.
+const MAX_RESOLVE_TASKS: usize = 32;
+/// Bounded reply queue between resolver tasks and the endpoint loop.
+const REPLY_QUEUE: usize = 64;
 
 /// One authenticated peer (a phone with the WireGuard app).
 #[derive(Debug, Clone)]
@@ -33,7 +38,6 @@ pub(crate) struct WgPeer {
 
 #[derive(Debug, Clone)]
 pub(crate) struct WgConfig {
-    pub listen: SocketAddr,
     /// Virtual DNS address clients send queries to (e.g. 10.64.0.1).
     pub dns_ip: Ipv4Addr,
     pub private_key: [u8; 32],
@@ -188,8 +192,19 @@ async fn send_to(socket: &UdpSocket, packet: &[u8], addr: SocketAddr) {
     }
 }
 
-/// Runs until `shutdown` resolves. Returns Err only for a bind/setup failure.
+struct DnsReply {
+    generation: u64,
+    peer_idx: usize,
+    tunnel_ip: Ipv4Addr,
+    src: SocketAddr,
+    client_ip: Ipv4Addr,
+    client_port: u16,
+    answer: Vec<u8>,
+}
+
+/// Runs until `shutdown` resolves, using the already-bound `socket`.
 pub(crate) async fn serve<F>(
+    socket: UdpSocket,
     handler: Arc<dyn DnsResolver>,
     config: WgConfig,
     mut peers_rx: watch::Receiver<Vec<WgPeer>>,
@@ -198,9 +213,6 @@ pub(crate) async fn serve<F>(
 where
     F: Future<Output = ()> + Send,
 {
-    let socket = UdpSocket::bind(config.listen)
-        .await
-        .map_err(|e| format!("failed to bind {}: {e}", config.listen))?;
     let mut peers = build_peers(config.private_key, &peers_rx.borrow());
     let mut addrs: HashMap<SocketAddr, usize> = HashMap::new();
     let mut recv_buf = vec![0u8; MAX_DATAGRAM];
@@ -208,9 +220,14 @@ where
     let mut encap_buf = vec![0u8; MAX_DATAGRAM];
 
     let mut peers_reloadable = true;
+    let mut generation = 0u64;
     let mut ticker = interval(TIMER_TICK);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     tokio::pin!(shutdown);
+
+    let permits = Arc::new(Semaphore::new(MAX_RESOLVE_TASKS));
+    let (reply_tx, mut reply_rx) = mpsc::channel::<DnsReply>(REPLY_QUEUE);
+    let mut tasks: JoinSet<()> = JoinSet::new();
 
     loop {
         tokio::select! {
@@ -222,6 +239,7 @@ where
                 } else {
                     peers = build_peers(config.private_key, &peers_rx.borrow());
                     addrs.clear();
+                    generation = generation.wrapping_add(1);
                     tracing::info!(peers = peers.len(), "wireguard peers reloaded");
                 }
             }
@@ -237,6 +255,26 @@ where
                     }
                 }
             }
+            Some(reply) = reply_rx.recv() => {
+                if reply.generation != generation {
+                    continue;
+                }
+                let Some(peer) = peers.get_mut(reply.peer_idx) else { continue };
+                if peer.tunnel_ip != reply.tunnel_ip {
+                    continue;
+                }
+                let Some(inner) = dns_reply(config.dns_ip, reply.client_ip, reply.client_port, &reply.answer) else {
+                    continue;
+                };
+                match peer.tun.encapsulate(&inner, &mut encap_buf) {
+                    TunnResult::WriteToNetwork(packet) => send_to(&socket, packet, reply.src).await,
+                    TunnResult::Err(e) => {
+                        tracing::debug!(error = ?e, src = %reply.src, "wireguard: encapsulate failed");
+                    }
+                    _ => {}
+                }
+            }
+            _ = tasks.join_next(), if !tasks.is_empty() => {}
             received = socket.recv_from(&mut recv_buf) => {
                 let (len, src) = match received {
                     Ok(value) => value,
@@ -294,20 +332,29 @@ where
                         let Some((query, client_ip, client_port)) = dns_query(&inner, config.dns_ip) else {
                             continue;
                         };
-                        let Some(answer) = handler.resolve(query, peers[idx].tunnel_ip).await else {
+                        let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                            tracing::debug!(%src, "wireguard: resolver busy, dropping dns query");
                             continue;
                         };
-                        let Some(reply) = dns_reply(config.dns_ip, client_ip, client_port, &answer) else {
-                            continue;
-                        };
-                        // `dns_reply` caps the packet so `reply.len() + WG_DATA_OVERHEAD <= encap_buf.len()`.
-                        match peers[idx].tun.encapsulate(&reply, &mut encap_buf) {
-                            TunnResult::WriteToNetwork(packet) => send_to(&socket, packet, src).await,
-                            TunnResult::Err(e) => {
-                                tracing::debug!(error = ?e, %src, "wireguard: encapsulate failed");
-                            }
-                            _ => {}
-                        }
+                        let query = query.to_vec();
+                        let tunnel_ip = peers[idx].tunnel_ip;
+                        let handler = Arc::clone(&handler);
+                        let tx = reply_tx.clone();
+                        tasks.spawn(async move {
+                            let _permit = permit;
+                            let Some(answer) = handler.resolve(&query, tunnel_ip).await else {
+                                return;
+                            };
+                            let _ = tx.send(DnsReply {
+                                generation,
+                                peer_idx: idx,
+                                tunnel_ip,
+                                src,
+                                client_ip,
+                                client_port,
+                                answer,
+                            }).await;
+                        });
                     }
                 }
             }

@@ -11,24 +11,33 @@ pub struct Key {
     qtype: u16,
     dnssec_ok: bool,
     checking_disabled: bool,
+    recursion_desired: bool,
+    edns_options: Vec<(u16, Vec<u8>)>,
 }
 
 impl Key {
     /// Canonical cache key. `name` is the query name (any case, optional
     /// trailing dot); key stores it lowercase without the trailing dot.
-    /// `qtype` is RecordType's u16 value. Include the DNSSEC-OK and CD bits
-    /// because they change upstream responses.
+    /// `qtype` is RecordType's u16 value. Include the DNSSEC-OK, CD and RD
+    /// bits because they change upstream responses, and the client's EDNS
+    /// options (cookies, ECS, ...) so scoped answers never cross clients.
     pub fn from_request_parts(
         name: &str,
         qtype: u16,
         dnssec_ok: bool,
         checking_disabled: bool,
+        recursion_desired: bool,
+        edns_options: &[(u16, Vec<u8>)],
     ) -> Self {
+        let mut options = edns_options.to_vec();
+        options.sort();
         Self {
             name: name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase(),
             qtype,
             dnssec_ok,
             checking_disabled,
+            recursion_desired,
+            edns_options: options,
         }
     }
 }
