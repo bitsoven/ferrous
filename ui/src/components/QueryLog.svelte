@@ -1,6 +1,7 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.js';
+  import { apiFilters } from '../lib/apiFilters.js';
   import { fmtInt, fmtLatencyMs, fmtReason, fmtRcode, fmtTime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
@@ -28,6 +29,66 @@
   let serviceNames = $state(new Map());
 
   let seq = 0;
+
+  // Quick block/allow rule dialog
+  let ruleDialog = $state(null); // { kind: 'block' | 'allow', entry }
+  let ruleText = $state('');
+  let ruleSaving = $state(false);
+  let ruleError = $state('');
+  let ruleInput = $state(null);
+
+  function ruleDomain(entry) {
+    return String(entry?.name ?? '').trim().replace(/\.+$/, '');
+  }
+
+  async function openRuleDialog(kind, entry) {
+    const domain = ruleDomain(entry);
+    if (!domain) return;
+    notice = '';
+    ruleError = '';
+    ruleSaving = false;
+    ruleText = `${kind === 'allow' ? '@@' : ''}||${domain}^`;
+    ruleDialog = { kind, entry, domain };
+    await tick();
+    ruleInput?.focus();
+  }
+
+  function closeRuleDialog() {
+    if (ruleSaving) return;
+    ruleDialog = null;
+    ruleError = '';
+  }
+
+  function onRuleDialogKey(event) {
+    if (ruleDialog && event.key === 'Escape' && !ruleSaving) {
+      event.preventDefault();
+      closeRuleDialog();
+    }
+  }
+
+  async function saveRule(event) {
+    event?.preventDefault();
+    if (!ruleDialog || ruleSaving) return;
+    const text = ruleText.trim();
+    if (!text) {
+      ruleError = 'Enter a rule to save.';
+      return;
+    }
+    ruleError = '';
+    ruleSaving = true;
+    try {
+      const created = await apiFilters.addRule(text, true);
+      ruleDialog = null;
+      notice = `Added rule ${created?.text || text}`;
+    } catch (e) {
+      ruleError =
+        e?.status === 409
+          ? 'This rule already exists.'
+          : e?.message || 'Could not add rule.';
+    } finally {
+      ruleSaving = false;
+    }
+  }
 
   async function load(nextOffset = offset) {
     const mine = ++seq;
@@ -225,7 +286,7 @@
       </p>
     {:else}
       <div class="table-wrap" aria-busy={loading}>
-        <table class="wide" style="min-width: 900px">
+        <table class="wide" style="min-width: 960px">
           <thead>
             <tr>
               <th>Time (local)</th>
@@ -237,14 +298,16 @@
               <th>Blocked</th>
               <th>Reason</th>
               <th class="num">Latency</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {#each entries as e, i (offset + i)}
+              {@const domain = ruleDomain(e)}
               <tr>
                 <td class="nowrap small">{fmtTime(e.ts)}</td>
                 <td class="nowrap mono">{e.client || '—'}</td>
-                <td class="break mono" style="min-width: 10.5rem">{e.name || '—'}</td>
+                <td class="break mono" style="min-width: 7.5rem">{e.name || '—'}</td>
                 <td class="nowrap">{e.qtype || '—'}</td>
                 <td class="nowrap small">{fmtRcode(e.rcode)}</td>
                 <td>
@@ -269,6 +332,34 @@
                   {/if}
                 </td>
                 <td class="num">{fmtLatencyMs(e.latencyUs)}</td>
+                <td class="nowrap">
+                  {#if domain}
+                    <div class="row-actions">
+                      <button
+                        type="button"
+                        class="btn btn-sm action-btn action-block"
+                        aria-label={`Block ${domain}`}
+                        title={`Block ${domain}`}
+                        onclick={() => openRuleDialog('block', e)}
+                      >
+                        <Icon name="ban" size={13} />
+                        Block
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm action-btn action-allow"
+                        aria-label={`Allow ${domain}`}
+                        title={`Allow ${domain}`}
+                        onclick={() => openRuleDialog('allow', e)}
+                      >
+                        <Icon name="check" size={13} />
+                        Allow
+                      </button>
+                    </div>
+                  {:else}
+                    <span class="muted">—</span>
+                  {/if}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -291,3 +382,172 @@
 </div>
 
 <QueryLogSettings open={settingsOpen} onclose={() => (settingsOpen = false)} onsaved={onSettingsSaved} />
+
+<svelte:window onkeydown={onRuleDialogKey} />
+
+{#if ruleDialog}
+  <div
+    class="overlay"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) closeRuleDialog();
+    }}
+  >
+    <div
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ql-rule-title"
+      aria-describedby="ql-rule-desc"
+    >
+      <form onsubmit={saveRule} class="stack" style="gap: 0.9rem" novalidate>
+        <div>
+          <h2 id="ql-rule-title">
+            {ruleDialog.kind === 'allow' ? 'Allow domain' : 'Block domain'}
+          </h2>
+          <p id="ql-rule-desc" class="small muted" style="margin-top: 0.25rem">
+            {#if ruleDialog.kind === 'allow'}
+              Creates an <code>@@</code> exception rule for this domain and its subdomains. Allow
+              rules win over ordinary block rules and blocklists.
+            {:else}
+              Creates a block rule for this domain and its subdomains.
+            {/if}
+            You can edit the rule text to use a wildcard, regular expression or modifiers.
+          </p>
+        </div>
+
+        <dl class="rule-context">
+          <div>
+            <dt>Domain</dt>
+            <dd class="mono break">{ruleDialog.domain}</dd>
+          </div>
+          <div>
+            <dt>Client</dt>
+            <dd class="mono break">{ruleDialog.entry?.client || '—'}</dd>
+          </div>
+          <div>
+            <dt>Result</dt>
+            <dd>
+              {ruleDialog.entry?.blocked ? 'Blocked' : 'Forwarded'}
+              {#if ruleDialog.entry?.reason}
+                <span class="muted">· {fmtReason(ruleDialog.entry.reason, serviceNames)}</span>
+              {/if}
+            </dd>
+          </div>
+        </dl>
+
+        <label class="field">
+          <span>Rule text</span>
+          <input
+            bind:this={ruleInput}
+            type="text"
+            class="mono-input"
+            name="ruleText"
+            spellcheck="false"
+            autocomplete="off"
+            aria-label="Rule text"
+            aria-invalid={ruleError ? 'true' : undefined}
+            aria-describedby={ruleError ? 'ql-rule-error' : undefined}
+            bind:value={ruleText}
+            disabled={ruleSaving}
+          />
+        </label>
+
+        {#if ruleError}
+          <div id="ql-rule-error" class="alert alert-error" role="alert">
+            <Icon name="alert" size={16} />
+            <span class="break">{ruleError}</span>
+          </div>
+        {/if}
+
+        <div class="dialog-foot">
+          <button type="button" class="btn" onclick={closeRuleDialog} disabled={ruleSaving}>
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-primary" disabled={ruleSaving}>
+            <Icon
+              name={ruleSaving ? 'refresh' : 'check'}
+              size={15}
+              class={ruleSaving ? 'spin' : ''}
+            />
+            {ruleSaving ? 'Saving…' : 'Save rule'}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .table-wrap table.wide th,
+  .table-wrap table.wide td {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+
+  .row-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .action-btn {
+    min-height: 1.7rem;
+    padding: 0.12rem 0.38rem;
+    gap: 0.2rem;
+    font-size: 0.7rem;
+  }
+
+  .action-block {
+    color: var(--danger);
+  }
+
+  .action-block:hover:not(:disabled) {
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 34%, var(--border));
+    color: var(--danger);
+  }
+
+  .action-allow {
+    color: var(--ok);
+  }
+
+  .action-allow:hover:not(:disabled) {
+    background: var(--ok-soft);
+    border-color: color-mix(in srgb, var(--ok) 34%, var(--border));
+    color: var(--ok);
+  }
+
+  .mono-input {
+    font-family: var(--mono);
+  }
+
+  .rule-context {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    background: var(--surface-2);
+    border: 1px solid var(--border-soft);
+    border-radius: 11px;
+  }
+
+  .rule-context > div {
+    display: grid;
+    grid-template-columns: 4.2rem minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: baseline;
+    font-size: 0.8rem;
+  }
+
+  .rule-context dt {
+    color: var(--muted);
+    font-weight: 550;
+  }
+
+  .rule-context dd {
+    margin: 0;
+    min-width: 0;
+  }
+</style>

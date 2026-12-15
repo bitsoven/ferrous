@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { sectionById } from '../lib/sections.js';
+  import { dnsApi } from '../lib/apiDns.js';
   import Icon from '../lib/Icon.svelte';
   import PageHeader from './PageHeader.svelte';
   import {
@@ -60,6 +61,19 @@
   let installWarnings = $state({});
   let presetNotice = $state('');
 
+  // Shortcut cards (Presets tab)
+  let safeEnabled = $state(false);
+  let safeLoaded = $state(false);
+  let safeLoading = $state(true);
+  let safeSaving = $state(false);
+  let safetyError = $state('');
+  let safetyNotice = $state('');
+  let bulkBusy = $state(''); // 'parental' | 'security' | ''
+  let bulkProgress = $state({ key: '', done: 0, total: 0 });
+  let bulkErrors = $state({ parental: '', security: '' });
+  let bulkWarnings = $state({ parental: '', security: '' });
+  let bulkNotices = $state({ parental: '', security: '' });
+
   // Rules & Allowlist tabs
   let newBlockText = $state('');
   let addingBlock = $state(false);
@@ -99,6 +113,15 @@
   });
 
   const installedCount = $derived(presets.filter((p) => installedUrls.has(urlKey(p.url))).length);
+  const adultPresets = $derived(presets.filter((p) => p.category === 'adult'));
+  const securityPresets = $derived(presets.filter((p) => p.category === 'security'));
+  const adultInstalled = $derived(
+    adultPresets.filter((p) => installedUrls.has(urlKey(p.url))).length,
+  );
+  const securityInstalled = $derived(
+    securityPresets.filter((p) => installedUrls.has(urlKey(p.url))).length,
+  );
+  const anyInstalling = $derived(Object.keys(installing).length > 0);
   const allowPreview = $derived(previewAllowEntry(newAllowText));
   const savedModeLabel = $derived(modeLabel(blocking.mode));
 
@@ -184,11 +207,109 @@
     }
 
     loading = false;
+    loadSafety();
   }
 
   onMount(() => {
     loadAll();
   });
+
+  async function loadSafety() {
+    safeLoading = true;
+    safetyError = '';
+    try {
+      const res = await dnsApi.safety();
+      safeEnabled = Boolean(res.safeSearchEnabled);
+      safeLoaded = true;
+    } catch (e) {
+      safeLoaded = false;
+      safetyError = messageOf(e);
+    } finally {
+      safeLoading = false;
+    }
+  }
+
+  async function enableSafeSearch() {
+    if (safeSaving || !safeLoaded || safeEnabled) return;
+    safeSaving = true;
+    safetyError = '';
+    safetyNotice = '';
+    try {
+      const res = await dnsApi.saveSafety(true);
+      safeEnabled = Boolean(res.safeSearchEnabled);
+      safetyNotice = safeEnabled ? 'Safe Search is on.' : '';
+    } catch (e) {
+      safetyError = messageOf(e);
+    } finally {
+      safeSaving = false;
+    }
+  }
+
+  function presetsForGroup(key) {
+    return key === 'parental' ? adultPresets : securityPresets;
+  }
+
+  async function installGroup(key) {
+    if (bulkBusy || anyInstalling) return;
+    const missing = presetsForGroup(key).filter((p) => !isInstalled(p));
+    if (missing.length === 0) return;
+    bulkErrors = { ...bulkErrors, [key]: '' };
+    bulkWarnings = { ...bulkWarnings, [key]: '' };
+    bulkNotices = { ...bulkNotices, [key]: '' };
+    presetNotice = '';
+    bulkBusy = key;
+    bulkProgress = { key, done: 0, total: missing.length };
+    const failures = [];
+    const warnings = [];
+    let added = 0;
+    try {
+      for (let i = 0; i < missing.length; i++) {
+        const p = missing[i];
+        bulkProgress = { key, done: i + 1, total: missing.length };
+        installing = { ...installing, [p.id]: true };
+        installErrors = { ...installErrors, [p.id]: '' };
+        installWarnings = { ...installWarnings, [p.id]: '' };
+        try {
+          const created = await apiFilters.installPreset(p);
+          installedUrls = new Set([...installedUrls, urlKey(p.url)]);
+          added++;
+          if (created?.lastError) warnings.push(`${p.name}: ${created.lastError}`);
+        } catch (e) {
+          if (e?.status === 409) {
+            installedUrls = new Set([...installedUrls, urlKey(p.url)]);
+          } else {
+            failures.push(`${p.name} (${messageOf(e)})`);
+          }
+        } finally {
+          const next = { ...installing };
+          delete next[p.id];
+          installing = next;
+        }
+      }
+      await refreshLists();
+      if (failures.length) {
+        bulkErrors = {
+          ...bulkErrors,
+          [key]: `Could not install ${failures.length} ${failures.length === 1 ? 'list' : 'lists'}: ${failures.join('; ')}`,
+        };
+      }
+      if (warnings.length) {
+        bulkWarnings = {
+          ...bulkWarnings,
+          [key]: `Installed, but the first fetch reported an error: ${warnings.join('; ')}`,
+        };
+      }
+      if (added > 0) {
+        bulkNotices = {
+          ...bulkNotices,
+          [key]: `Installed ${added} of ${missing.length} ${missing.length === 1 ? 'list' : 'lists'}.`,
+        };
+      }
+    } finally {
+      bulkBusy = '';
+      bulkProgress = { key: '', done: 0, total: 0 };
+    }
+  }
 
   function isInstalled(preset) {
     return installedUrls.has(urlKey(preset.url));
@@ -592,6 +713,184 @@
           </div>
         </section>
       {:else}
+        <div class="shortcut-grid">
+          <article
+            class="card shortcut-card"
+            class:is-complete={adultPresets.length > 0 && adultInstalled === adultPresets.length}
+          >
+            <div class="shortcut-head">
+              <span class="shortcut-icon" aria-hidden="true"><Icon name="shield" size={20} /></span>
+              <div class="shortcut-title-wrap">
+                <h2>Parental control</h2>
+                {#if adultPresets.length > 0 && adultInstalled === adultPresets.length}
+                  <span class="badge badge-allowed"><Icon name="check" size={12} /> Complete</span>
+                {:else}
+                  <span class="badge badge-muted">{adultInstalled} of {adultPresets.length} installed</span>
+                {/if}
+              </div>
+            </div>
+            <p class="small muted shortcut-desc">
+              Block adult content across your network with one click.
+            </p>
+            <button
+              type="button"
+              class="btn shortcut-btn"
+              class:btn-primary={!(adultPresets.length > 0 && adultInstalled === adultPresets.length)}
+              class:is-complete={adultPresets.length > 0 && adultInstalled === adultPresets.length}
+              disabled={adultPresets.length === 0 || bulkBusy !== '' || anyInstalling || adultInstalled === adultPresets.length}
+              aria-busy={bulkBusy === 'parental' && bulkProgress.key === 'parental' ? 'true' : 'false'}
+              onclick={() => installGroup('parental')}
+            >
+              {#if adultPresets.length > 0 && adultInstalled === adultPresets.length}
+                <Icon name="check" size={15} /> All installed
+              {:else if bulkBusy === 'parental' && bulkProgress.key === 'parental'}
+                <Icon name="refresh" size={15} class="spin" />
+                Installing {bulkProgress.done} of {bulkProgress.total}…
+              {:else if adultPresets.length === 0}
+                <Icon name="ban" size={15} /> No adult lists available
+              {:else}
+                <Icon name={bulkBusy ? 'refresh' : 'plus'} size={15} class={bulkBusy ? 'spin' : ''} />
+                Install all adult lists
+              {/if}
+            </button>
+            {#if bulkErrors.parental}
+              <div class="alert alert-error small" role="alert">
+                <Icon name="alert" size={14} />
+                <span class="break">{bulkErrors.parental}</span>
+              </div>
+            {/if}
+            {#if bulkWarnings.parental}
+              <div class="alert alert-info small" role="status">
+                <Icon name="info" size={14} />
+                <span class="break">{bulkWarnings.parental}</span>
+              </div>
+            {/if}
+            {#if bulkNotices.parental}
+              <div class="alert alert-ok small" role="status">
+                <Icon name="check" size={14} />
+                <span class="break">{bulkNotices.parental}</span>
+              </div>
+            {/if}
+
+            <div class="safe-row">
+              <div class="safe-copy">
+                <span class="safe-title">
+                  Safe Search
+                  {#if safeLoaded}
+                    <span class="badge {safeEnabled ? 'badge-allowed' : 'badge-offline'}">
+                      {safeEnabled ? 'On' : 'Off'}
+                    </span>
+                  {/if}
+                </span>
+                <p class="small muted safe-desc">
+                  Force strict content filtering on search engines and YouTube for every client.
+                </p>
+              </div>
+              <div class="safe-action">
+                {#if safeLoading && !safeLoaded}
+                  <span class="small muted" aria-live="polite">Loading…</span>
+                {:else if !safeLoaded}
+                  <button type="button" class="btn btn-sm" onclick={loadSafety} disabled={safeLoading}>
+                    <Icon name="refresh" size={14} class={safeLoading ? 'spin' : ''} /> Retry
+                  </button>
+                {:else if safeEnabled}
+                  <button type="button" class="btn btn-sm safe-on-btn" disabled>
+                    <Icon name="check" size={14} /> Safe Search is on
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-primary"
+                    disabled={safeSaving}
+                    aria-busy={safeSaving ? 'true' : 'false'}
+                    onclick={enableSafeSearch}
+                  >
+                    <Icon
+                      name={safeSaving ? 'refresh' : 'shield'}
+                      size={14}
+                      class={safeSaving ? 'spin' : ''}
+                    />
+                    {safeSaving ? 'Turning on…' : 'Turn on Safe Search'}
+                  </button>
+                {/if}
+              </div>
+            </div>
+            {#if safetyError}
+              <div class="alert alert-error small" role="alert">
+                <Icon name="alert" size={14} />
+                <span class="break">{safetyError}</span>
+              </div>
+            {/if}
+            {#if safetyNotice}
+              <div class="alert alert-ok small" role="status">
+                <Icon name="check" size={14} />
+                <span class="break">{safetyNotice}</span>
+              </div>
+            {/if}
+          </article>
+
+          <article
+            class="card shortcut-card"
+            class:is-complete={securityPresets.length > 0 && securityInstalled === securityPresets.length}
+          >
+            <div class="shortcut-head">
+              <span class="shortcut-icon shortcut-icon-danger" aria-hidden="true">
+                <Icon name="ban" size={20} />
+              </span>
+              <div class="shortcut-title-wrap">
+                <h2>Safe Browsing</h2>
+                {#if securityPresets.length > 0 && securityInstalled === securityPresets.length}
+                  <span class="badge badge-allowed"><Icon name="check" size={12} /> Complete</span>
+                {:else}
+                  <span class="badge badge-muted">{securityInstalled} of {securityPresets.length} installed</span>
+                {/if}
+              </div>
+            </div>
+            <p class="small muted shortcut-desc">
+              Block malware, phishing and scam domains using curated security lists.
+            </p>
+            <button
+              type="button"
+              class="btn shortcut-btn"
+              class:btn-primary={!(securityPresets.length > 0 && securityInstalled === securityPresets.length)}
+              class:is-complete={securityPresets.length > 0 && securityInstalled === securityPresets.length}
+              disabled={securityPresets.length === 0 || bulkBusy !== '' || anyInstalling || securityInstalled === securityPresets.length}
+              aria-busy={bulkBusy === 'security' && bulkProgress.key === 'security' ? 'true' : 'false'}
+              onclick={() => installGroup('security')}
+            >
+              {#if securityPresets.length > 0 && securityInstalled === securityPresets.length}
+                <Icon name="check" size={15} /> All installed
+              {:else if bulkBusy === 'security' && bulkProgress.key === 'security'}
+                <Icon name="refresh" size={15} class="spin" />
+                Installing {bulkProgress.done} of {bulkProgress.total}…
+              {:else if securityPresets.length === 0}
+                <Icon name="ban" size={15} /> No security lists available
+              {:else}
+                <Icon name={bulkBusy ? 'refresh' : 'plus'} size={15} class={bulkBusy ? 'spin' : ''} />
+                Install all security lists
+              {/if}
+            </button>
+            {#if bulkErrors.security}
+              <div class="alert alert-error small" role="alert">
+                <Icon name="alert" size={14} />
+                <span class="break">{bulkErrors.security}</span>
+              </div>
+            {/if}
+            {#if bulkWarnings.security}
+              <div class="alert alert-info small" role="status">
+                <Icon name="info" size={14} />
+                <span class="break">{bulkWarnings.security}</span>
+              </div>
+            {/if}
+            {#if bulkNotices.security}
+              <div class="alert alert-ok small" role="status">
+                <Icon name="check" size={14} />
+                <span class="break">{bulkNotices.security}</span>
+              </div>
+            {/if}
+          </article>
+        </div>
+
         <section class="card presets-panel">
           <div class="card-head presets-head">
             <div>
@@ -1530,6 +1829,146 @@
     align-items: center;
   }
 
+
+  .shortcut-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+
+  .shortcut-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+    padding: 1rem 1.05rem 1.05rem;
+    transition:
+      border-color 0.14s ease,
+      box-shadow 0.14s ease;
+  }
+
+  .shortcut-card.is-complete {
+    border-color: color-mix(in srgb, var(--ok) 38%, var(--border));
+    background: linear-gradient(
+      160deg,
+      color-mix(in srgb, var(--ok-soft) 48%, var(--surface)),
+      var(--surface) 68%
+    );
+  }
+
+  .shortcut-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    min-width: 0;
+  }
+
+  .shortcut-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.35rem;
+    height: 2.35rem;
+    border-radius: 11px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  .shortcut-icon-danger {
+    color: var(--danger);
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+  }
+
+  .shortcut-title-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    min-width: 0;
+  }
+
+  .shortcut-title-wrap h2 {
+    font-family: var(--font-display);
+    font-size: 1.02rem;
+    letter-spacing: -0.015em;
+  }
+
+  .shortcut-desc {
+    line-height: 1.45;
+  }
+
+  .shortcut-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .shortcut-btn.is-complete:disabled {
+    opacity: 1;
+    color: var(--ok);
+    background: var(--ok-soft);
+    border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
+    box-shadow: none;
+  }
+
+  .shortcut-card .alert {
+    margin: 0;
+  }
+
+  .safe-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.55rem 0.75rem;
+    margin-top: auto;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border-soft);
+  }
+
+  .safe-copy {
+    flex: 1 1 11rem;
+    min-width: 0;
+  }
+
+  .safe-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.86rem;
+    font-weight: 650;
+    color: var(--text);
+  }
+
+  .safe-desc {
+    margin-top: 0.15rem;
+    line-height: 1.4;
+  }
+
+  .safe-action {
+    flex: 0 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .safe-on-btn:disabled {
+    opacity: 1;
+    color: var(--ok);
+    background: var(--ok-soft);
+    border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
+    box-shadow: none;
+  }
+
+  @media (max-width: 860px) {
+    .shortcut-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
   @media (max-width: 640px) {
     .filters-tabs {
       display: grid;
@@ -1575,6 +2014,15 @@
 
     .blocking-actions .btn {
       width: 100%;
+    }
+
+    .safe-action {
+      flex: 1 1 100%;
+    }
+
+    .safe-action .btn {
+      width: 100%;
+      justify-content: center;
     }
   }
 </style>
