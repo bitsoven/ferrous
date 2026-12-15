@@ -18,7 +18,7 @@ export const SECTIONS = [
     subtitle: 'Every DNS query resolved or blocked, newest first.',
   },
   {
-    id: 'clients',
+    id: 'clients-devices',
     group: 'Manage',
     label: 'Clients & devices',
     title: 'Clients & devices',
@@ -67,4 +67,57 @@ export const SECTIONS = [
   },
 ];
 
-export const sectionById = (id) => SECTIONS.find((s) => s.id === id) ?? SECTIONS[0];
+// Headings used by child pages rendered inside the hub tabs. Kept separate from
+// SECTIONS so a hub's nav label/title never leaks into an individual page.
+const PAGE_META = {
+  clients: {
+    id: 'clients',
+    title: 'Clients',
+    subtitle: 'Devices on your network, the lists they use and their screen-time quotas.',
+  },
+  devices: {
+    id: 'devices',
+    title: 'Devices',
+    subtitle: 'Every device discovered on your network, with names and types you can customise.',
+  },
+  lists: {
+    id: 'lists',
+    title: 'Blocklists',
+    subtitle: 'Subscriptions that decide what gets blocked or tracked on your network.',
+  },
+  filters: {
+    id: 'filters',
+    title: 'Filters',
+    subtitle: 'Curated blocklist presets, custom filtering rules, allowlist and blocking mode.',
+  },
+  services: {
+    id: 'services',
+    title: 'Blocked services',
+    subtitle: 'Block whole apps and services across your network, always or on a schedule.',
+  },
+  dns: {
+    id: 'dns',
+    title: 'DNS settings',
+    subtitle: 'Upstreams, cache, local rewrites and DNS access controls.',
+  },
+  encryption: {
+    id: 'encryption',
+    title: 'Encryption',
+    subtitle: 'Encrypted DNS listeners (DoT and DoH) and the TLS certificate they serve.',
+  },
+  dhcp: {
+    id: 'dhcp',
+    title: 'DHCP server',
+    subtitle: 'Hand out addresses, DNS and gateway settings to devices on your network.',
+  },
+  stats: {
+    id: 'stats',
+    title: 'Statistics',
+    subtitle: 'Trends for queries and blocked traffic over time.',
+  },
+};
+
+export const sectionById = (id) =>
+  SECTIONS.find((s) => s.id === id) ??
+  PAGE_META[id] ??
+  (id === 'overview' ? SECTIONS[0] : SECTIONS[0]);

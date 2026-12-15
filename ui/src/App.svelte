@@ -258,7 +258,7 @@
             />
           {:else if tab === 'querylog'}
             <QueryLog />
-          {:else if tab === 'clients'}
+          {:else if tab === 'clients-devices'}
             <ClientsDevices />
           {:else if tab === 'filtering'}
             <Filtering />
