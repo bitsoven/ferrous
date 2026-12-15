@@ -16,7 +16,7 @@ WireGuard `51820/udp`.
 curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
 ```
 
-It detects `x86_64`, `aarch64` or `armv7`, downloads the matching release
+It detects `x86_64`, `aarch64`, `armv7` or `armv6`, downloads the matching release
 tarball, verifies it against `SHA256SUMS`, installs to `/usr/local/bin`,
 `/usr/share/ferrous/ui` and `/etc/ferrous`, creates the `ferrous` system user
 and starts the unit. Options (`--version`, `--prefix`, `--no-service`,
@@ -170,7 +170,8 @@ Notes:
 | --- | --- |
 | `x86_64-unknown-linux-musl` | x86-64 Linux |
 | `aarch64-unknown-linux-musl` | Raspberry Pi 3/4/5, Zero 2 W (64-bit) |
-| `armv7-unknown-linux-musleabihf` | older 32-bit Raspberry Pis |
+| `armv7-unknown-linux-musleabihf` | Pi 2, Pi 3/4/5 and Zero 2 W on 32-bit OS |
+| `arm-unknown-linux-musleabihf` | Pi Zero / Zero W and Pi 1 (ARMv6) |
 
 ```sh
 scripts/release.sh --dry-run              # print plan, report missing prerequisites, exit 0
@@ -194,7 +195,7 @@ archive root, the prebuilt admin UI in `ui/`, and `ferrous.service`) and
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`: a matrix job builds
 each target with `houseabsolute/actions-rust-cross@v1.0.8`, strips it,
-packages the tarball and checksum, and a release job attaches all three
+packages the tarball and checksum, and a release job attaches all four
 tarballs plus a combined `SHA256SUMS` to the GitHub release.
 
 Verify a download with:

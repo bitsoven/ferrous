@@ -7,6 +7,7 @@ TARGETS=(
   x86_64-unknown-linux-musl
   aarch64-unknown-linux-musl
   armv7-unknown-linux-musleabihf
+  arm-unknown-linux-musleabihf
 )
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -23,6 +24,7 @@ Builds static release binaries for:
   x86_64-unknown-linux-musl
   aarch64-unknown-linux-musl
   armv7-unknown-linux-musleabihf
+  arm-unknown-linux-musleabihf
 
 Uses `cross` when it is on PATH (needs a running Docker daemon), otherwise
 `cargo build --target` (needs the rustup target and a musl cross linker).
@@ -97,6 +99,7 @@ linker_candidates() {
     x86_64-unknown-linux-musl) echo "x86_64-linux-musl-gcc musl-gcc" ;;
     aarch64-unknown-linux-musl) echo "aarch64-linux-musl-gcc aarch64-linux-gnu-gcc" ;;
     armv7-unknown-linux-musleabihf) echo "armv7-linux-musleabihf-gcc arm-linux-musleabihf-gcc arm-linux-gnueabihf-gcc" ;;
+    arm-unknown-linux-musleabihf) echo "arm-linux-musleabihf-gcc arm-linux-gnueabihf-gcc" ;;
     *) echo "" ;;
   esac
 }
@@ -131,6 +134,7 @@ strip_candidates() {
     x86_64-unknown-linux-musl) echo "x86_64-linux-musl-strip llvm-strip strip" ;;
     aarch64-unknown-linux-musl) echo "aarch64-linux-musl-strip llvm-strip strip" ;;
     armv7-unknown-linux-musleabihf) echo "armv7-linux-musleabihf-strip arm-linux-musleabihf-strip llvm-strip strip" ;;
+    arm-unknown-linux-musleabihf) echo "arm-linux-musleabihf-strip arm-linux-gnueabihf-strip llvm-strip strip" ;;
     *) echo "llvm-strip strip" ;;
   esac
 }

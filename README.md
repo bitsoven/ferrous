@@ -237,7 +237,8 @@ warnings instead of being dropped silently.
 - **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,
   `StateDirectory=ferrous`).
 - **Release builds**: `scripts/release.sh` builds static musl binaries for
-  `x86_64`, `aarch64` (Pi 3/4/5, Zero 2 W 64-bit) and `armv7`; CI runs the same
+  `x86_64`, `aarch64` (Pi 3/4/5, Zero 2 W 64-bit), `armv7` and `armv6` (Pi Zero /
+  Zero W, Pi 1); CI runs the same
   targets on tag pushes (`.github/workflows/release.yml`). The dev Mac has no
   musl toolchain, so those artifacts are produced by CI or a Linux host.
 - Details and install steps: [packaging/README.md](packaging/README.md).

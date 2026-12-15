@@ -25,6 +25,7 @@ jobs:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
           - armv7-unknown-linux-musleabihf
+          - arm-unknown-linux-musleabihf
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -55,7 +56,7 @@ jobs:
               sudo apt-get install -y -qq binutils-aarch64-linux-gnu
               strip_tool=aarch64-linux-gnu-strip
               ;;
-            armv7-*)
+            armv7-*|arm-unknown-*)
               sudo apt-get update -qq
               sudo apt-get install -y -qq binutils-arm-linux-gnueabihf
               strip_tool=arm-linux-gnueabihf-strip
@@ -115,7 +116,7 @@ jobs:
             cat "$f" >> SHA256SUMS
             rm -f "$f"
           done
-          test "$(wc -l < SHA256SUMS | tr -d ' ')" -eq 3
+          test "$(wc -l < SHA256SUMS | tr -d ' ')" -eq 4
           sha256sum --check --strict SHA256SUMS
           cat SHA256SUMS
           ls -l

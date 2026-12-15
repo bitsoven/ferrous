@@ -84,9 +84,7 @@ case "$arch" in
   x86_64|amd64) target="x86_64-unknown-linux-musl" ;;
   aarch64|arm64) target="aarch64-unknown-linux-musl" ;;
   armv7l|armv7) target="armv7-unknown-linux-musleabihf" ;;
-  armv6l)
-    die "32-bit ARMv6 (Pi Zero v1) has no prebuilt binary; use a 64-bit Pi or build from source"
-    ;;
+  armv6l|armv6) target="arm-unknown-linux-musleabihf" ;;
   *)
     die "unsupported architecture: $arch"
     ;;
