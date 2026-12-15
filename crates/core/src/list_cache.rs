@@ -70,11 +70,12 @@ fn cache_file(store: &Store, id: i64) -> Option<PathBuf> {
 
 fn save_in(dir: &Path, row: &ListRow, engine: &Engine) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
+    restrict_dir(dir)?;
     let encoded = encode(&row.url, &row.format, &engine.snapshot())?;
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let final_path = dir.join(format!("{}.bin", row.id));
     let temp_path = dir.join(format!("{}.bin.{}.{}.tmp", row.id, std::process::id(), seq));
-    if let Err(err) = fs::write(&temp_path, &encoded) {
+    if let Err(err) = write_private_file(&temp_path, &encoded) {
         let _ = fs::remove_file(&temp_path);
         return Err(err);
     }
@@ -83,6 +84,35 @@ fn save_in(dir: &Path, row: &ListRow, engine: &Engine) -> std::io::Result<()> {
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn restrict_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fs::write(path, bytes)
 }
 
 fn encode(url: &str, format: &str, snapshot: &[u8]) -> std::io::Result<Vec<u8>> {

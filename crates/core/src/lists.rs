@@ -171,11 +171,7 @@ async fn load_pending(
                     error: Some(err),
                     ..LoadOutcome::default()
                 };
-                match store.list(row.id) {
-                    Ok(Some(current)) if current.enabled => record(store, &current, &outcome),
-                    Ok(_) => {}
-                    Err(err) => warn!(error = %err, "could not read list row after failed load"),
-                }
+                record_if_current(store, &row, &outcome);
             }
             Err(err) => warn!(error = %err, "list load task failed"),
         }
@@ -195,7 +191,7 @@ fn install_fetched(
         info!(url = %row.url, "list was deleted while loading; discarding result");
         return Ok(());
     };
-    if !current.enabled || current.url != row.url || current.format != row.format {
+    if !same_origin(&current, row) {
         info!(url = %row.url, "list changed while loading; discarding result");
         return Ok(());
     }
@@ -205,6 +201,24 @@ fn install_fetched(
     }
     filter.with_mut(|state| state.set_list(matcher(&current, engine)));
     Ok(())
+}
+
+/// True when the stored row still represents the fetch that was started: it
+/// must still be enabled with the same URL, format, category and action.
+fn same_origin(current: &ListRow, fetched: &ListRow) -> bool {
+    current.enabled
+        && current.url == fetched.url
+        && current.format == fetched.format
+        && current.category == fetched.category
+        && current.action == fetched.action
+}
+
+fn record_if_current(store: &Store, row: &ListRow, outcome: &LoadOutcome) {
+    match store.list(row.id) {
+        Ok(Some(current)) if same_origin(&current, row) => record(store, &current, outcome),
+        Ok(_) => info!(url = %row.url, "list changed while loading; discarding result"),
+        Err(err) => warn!(url = %row.url, error = %err, "could not read list row after load"),
+    }
 }
 
 fn resolve_seeds(config: &Config) -> Result<Vec<SeedList>> {
@@ -271,11 +285,9 @@ async fn refresh_row(
 ) -> LoadOutcome {
     match source::load(client, &row.url, &row.format).await {
         Ok((engine, outcome)) => {
-            record(store, row, &outcome);
-            if source::is_remote(&row.url) {
-                list_cache::save(store, row, &engine);
+            if let Err(err) = install_fetched(store, filter, row, engine, &outcome) {
+                warn!(url = %row.url, error = %err, "could not install refreshed list");
             }
-            filter.with_mut(|state| state.set_list(matcher(row, engine)));
             outcome
         }
         Err(err) => {
@@ -284,7 +296,7 @@ async fn refresh_row(
                 error: Some(err),
                 ..LoadOutcome::default()
             };
-            record(store, row, &outcome);
+            record_if_current(store, row, &outcome);
             outcome
         }
     }
@@ -332,22 +344,17 @@ pub async fn install_list(
     id: i64,
 ) -> Result<()> {
     let row = store.list(id)?.ok_or(Error::NotFound)?;
-    let (engine, outcome) = source::load(client, &row.url, &row.format)
-        .await
-        .map_err(|err| {
+    match source::load(client, &row.url, &row.format).await {
+        Ok((engine, outcome)) => install_fetched(store, filter, &row, engine, &outcome),
+        Err(err) => {
             let outcome = LoadOutcome {
                 error: Some(err.clone()),
                 ..LoadOutcome::default()
             };
-            record(store, &row, &outcome);
-            Error::ListFetch(err)
-        })?;
-    record(store, &row, &outcome);
-    if source::is_remote(&row.url) {
-        list_cache::save(store, &row, &engine);
+            record_if_current(store, &row, &outcome);
+            Err(Error::ListFetch(err))
+        }
     }
-    filter.with_mut(|state| state.set_list(matcher(&row, engine)));
-    Ok(())
 }
 
 /// Removes a list's matcher (deleted or disabled list) and its cached snapshot.

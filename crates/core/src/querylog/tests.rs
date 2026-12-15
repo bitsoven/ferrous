@@ -189,6 +189,93 @@ fn changed_runtime_retention_prunes_on_next_batch() {
 }
 
 #[test]
+fn changed_retention_prunes_without_new_queries() {
+    let path = temp_db("idle-retention");
+    let old = Entry {
+        ts_unix: now_unix() - 20 * SECONDS_PER_DAY,
+        client: "10.0.0.9".into(),
+        name: "old.example".into(),
+        qtype: 1,
+        rcode: 0,
+        blocked: false,
+        latency_us: 5,
+        category: None,
+        reason: None,
+    };
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute(
+            "INSERT INTO queries(ts, client, name, qtype, rcode, blocked, latency_us)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                old.ts_unix,
+                old.client,
+                old.name,
+                old.qtype,
+                old.rcode,
+                old.blocked,
+                i64::try_from(old.latency_us).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+
+    let retention = Arc::new(AtomicU32::new(30));
+    let log = QueryLog::start_shared(&path, Arc::clone(&retention)).unwrap();
+    assert_eq!(read_all(&path).len(), 1);
+    retention.store(7, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        if read_all(&path).is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "idle writer never applied the lowered retention"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    log.shutdown();
+    clean(&path);
+}
+
+#[cfg(unix)]
+#[test]
+fn querylog_db_and_sidecars_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = temp_db("perms");
+    clean(&path);
+    let mode_of = |path: &Path| {
+        std::fs::metadata(path)
+            .unwrap_or_else(|err| panic!("metadata {}: {err}", path.display()))
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    let log = QueryLog::start(&path, 7).unwrap();
+    log.log(sample("perm.example"));
+    assert_eq!(mode_of(&path), 0o600);
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = PathBuf::from(format!("{}{suffix}", path.display()));
+        assert!(sidecar.exists(), "missing {}", sidecar.display());
+        assert_eq!(mode_of(&sidecar), 0o600, "{}", sidecar.display());
+    }
+    log.shutdown();
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("loosen");
+    let log = QueryLog::start(&path, 7).unwrap();
+    assert_eq!(
+        mode_of(&path),
+        0o600,
+        "existing db mode is tightened on open"
+    );
+    log.shutdown();
+    clean(&path);
+}
+
+#[test]
 fn rejects_out_of_range_retention() {
     let path = temp_db("range");
     assert!(matches!(

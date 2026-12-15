@@ -7,15 +7,16 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
-use tokio::sync::mpsc::{self, Receiver, Sender, error::TrySendError};
 
 const QUEUE_CAPACITY: usize = 8192;
 const BATCH_LIMIT: usize = 256;
 const RETENTION_INTERVAL: Duration = Duration::from_secs(3600);
+const IDLE_TICK: Duration = Duration::from_millis(500);
 const MAX_RETENTION_DAYS: u32 = 365;
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -74,7 +75,7 @@ pub struct Entry {
 
 #[derive(Debug)]
 pub struct QueryLog {
-    tx: Sender<Entry>,
+    tx: SyncSender<Entry>,
     dropped: Arc<AtomicU64>,
     writer: JoinHandle<()>,
 }
@@ -101,13 +102,16 @@ impl QueryLog {
             )));
         }
 
-        let conn = Connection::open(path.as_ref())?;
+        let path = path.as_ref();
+        crate::state::prepare_sqlite_file(path)?;
+        let conn = Connection::open(path)?;
         configure(&conn)?;
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
         prune(&conn, retention_days)?;
+        crate::state::secure_sqlite_files(path)?;
 
-        let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
+        let (tx, rx) = mpsc::sync_channel(QUEUE_CAPACITY);
         let writer = thread::Builder::new()
             .name("query-log-writer".into())
             .spawn(move || writer_loop(rx, conn, retention, retention_days))?;
@@ -124,7 +128,7 @@ impl QueryLog {
     pub fn log(&self, entry: Entry) {
         match self.tx.try_send(entry) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) | Err(TrySendError::Closed(_)) => {
+            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -215,7 +219,7 @@ fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
 }
 
 fn writer_loop(
-    mut rx: Receiver<Entry>,
+    rx: Receiver<Entry>,
     conn: Connection,
     retention: Arc<AtomicU32>,
     initial_days: u32,
@@ -226,21 +230,25 @@ fn writer_loop(
 
     loop {
         batch.clear();
-        let Some(first) = rx.blocking_recv() else {
-            break;
-        };
-        batch.push(first);
-        // Drain the burst; a partial batch is flushed as soon as the queue is
-        // momentarily empty, well inside the 500 ms idle bound.
-        while batch.len() < BATCH_LIMIT {
-            match rx.try_recv() {
-                Ok(entry) => batch.push(entry),
-                Err(_) => break,
+        // Wake at least every IDLE_TICK even with no new queries so retention
+        // changes and hourly pruning still apply on an idle server.
+        match rx.recv_timeout(IDLE_TICK) {
+            Ok(first) => {
+                batch.push(first);
+                // Drain the burst; a partial batch is flushed as soon as the
+                // queue is momentarily empty, well inside the 500 ms idle bound.
+                while batch.len() < BATCH_LIMIT {
+                    match rx.try_recv() {
+                        Ok(entry) => batch.push(entry),
+                        Err(_) => break,
+                    }
+                }
+                if let Err(err) = insert_batch(&conn, &batch) {
+                    eprintln!("query log: write failed: {err}");
+                }
             }
-        }
-
-        if let Err(err) = insert_batch(&conn, &batch) {
-            eprintln!("query log: write failed: {err}");
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
 
         let days = retention

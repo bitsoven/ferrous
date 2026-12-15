@@ -55,6 +55,136 @@ fn due_uses_interval_and_last_attempt() {
     assert!(is_due(&row, 0));
 }
 
+fn engine_blocking(domain: &str) -> ferrous_blocklist::Engine {
+    let mut engine = ferrous_blocklist::Engine::new();
+    engine.load(
+        ferrous_blocklist::Format::AdblockPlus,
+        &format!("||{domain}^\n"),
+    );
+    engine
+}
+
+#[test]
+fn install_fetched_discards_stale_rows_without_recording() {
+    let ip: std::net::IpAddr = "192.0.2.60".parse().expect("ip");
+    let outcome = LoadOutcome {
+        blocked: 1,
+        ..LoadOutcome::default()
+    };
+
+    let fresh_store = Store::open(None).expect("store");
+    let fresh_row = fresh_store
+        .insert_list("https://lists.test/a.txt", "auto", 24, "ads", "block")
+        .expect("list");
+    let fresh_filter = Filter::new();
+    install_fetched(
+        &fresh_store,
+        &fresh_filter,
+        &fresh_row,
+        engine_blocking("ads.example"),
+        &outcome,
+    )
+    .expect("install");
+    assert_eq!(
+        fresh_filter.classify(ip, "ads.example"),
+        ferrous_blocklist::Verdict::Blocked
+    );
+    let recorded = fresh_store.list(fresh_row.id).expect("row").expect("some");
+    assert_eq!(recorded.blocked_rules, 1);
+    assert!(recorded.updated_unix.is_some());
+
+    enum Change {
+        Delete,
+        Disable,
+        Category,
+        Action,
+    }
+    for change in [
+        Change::Delete,
+        Change::Disable,
+        Change::Category,
+        Change::Action,
+    ] {
+        let store = Store::open(None).expect("store");
+        let row = store
+            .insert_list("https://lists.test/a.txt", "auto", 24, "ads", "block")
+            .expect("list");
+        match change {
+            Change::Delete => store.delete_list(row.id).expect("delete"),
+            Change::Disable => store.set_list_enabled(row.id, false).expect("disable"),
+            Change::Category => store.set_list_category(row.id, "social").expect("category"),
+            Change::Action => store.set_list_action(row.id, "track").expect("action"),
+        }
+        let filter = Filter::new();
+        install_fetched(
+            &store,
+            &filter,
+            &row,
+            engine_blocking("ads.example"),
+            &outcome,
+        )
+        .expect("discard");
+        assert_eq!(
+            filter.classify(ip, "ads.example"),
+            ferrous_blocklist::Verdict::Unlisted,
+            "stale fetched list must not be installed"
+        );
+        if let Some(current) = store.list(row.id).expect("row") {
+            assert_eq!(current.blocked_rules, 0);
+            assert!(current.updated_unix.is_none());
+        }
+    }
+
+    let mut base = fresh_row.clone();
+    base.updated_unix = None;
+    let mut changed = base.clone();
+    changed.enabled = false;
+    assert!(!same_origin(&changed, &base));
+    let mut changed = base.clone();
+    changed.url = "https://lists.test/other.txt".into();
+    assert!(!same_origin(&changed, &base));
+    let mut changed = base.clone();
+    changed.format = "hosts".into();
+    assert!(!same_origin(&changed, &base));
+    let mut changed = base.clone();
+    changed.category = "social".into();
+    assert!(!same_origin(&changed, &base));
+    let mut changed = base.clone();
+    changed.action = "track".into();
+    assert!(!same_origin(&changed, &base));
+    assert!(same_origin(&base, &base.clone()));
+}
+
+#[test]
+fn failed_load_records_only_for_unchanged_enabled_row() {
+    let store = Store::open(None).expect("store");
+    let row = store
+        .insert_list("https://lists.test/a.txt", "auto", 24, "ads", "block")
+        .expect("list");
+    let first_error = LoadOutcome {
+        error: Some("fetch failed".into()),
+        ..LoadOutcome::default()
+    };
+    record_if_current(&store, &row, &first_error);
+    let recorded = store.list(row.id).expect("row").expect("some");
+    assert_eq!(recorded.last_error.as_deref(), Some("fetch failed"));
+    let tried_at = recorded.updated_unix.expect("updated");
+
+    store.set_list_enabled(row.id, false).expect("disable");
+    let late_error = LoadOutcome {
+        error: Some("late failure".into()),
+        ..LoadOutcome::default()
+    };
+    record_if_current(&store, &row, &late_error);
+    let disabled = store.list(row.id).expect("row").expect("some");
+    assert_eq!(disabled.last_error.as_deref(), Some("fetch failed"));
+    assert_eq!(disabled.updated_unix, Some(tried_at));
+
+    store.delete_list(row.id).expect("delete");
+    record_if_current(&store, &row, &late_error);
+    assert!(store.list(row.id).expect("row").is_none());
+}
+
 #[tokio::test]
 async fn start_loads_seeded_local_lists_and_scopes() {
     let path = std::env::temp_dir().join(format!("ferrous-lists-test-{}.txt", std::process::id()));

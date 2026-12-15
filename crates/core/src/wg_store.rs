@@ -83,28 +83,36 @@ impl Store {
                 "peer name must be at most 64 characters".into(),
             ));
         }
-        {
-            let conn = self.conn();
-            conn.execute(
-                "INSERT INTO wg_peers (name, tunnel_ip, public_key, keepalive_secs, created_unix) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    name,
-                    tunnel_ip.to_string(),
-                    public_key,
-                    keepalive_secs.map(i64::from),
-                    unix_now()
-                ],
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        tx.execute(
+            "INSERT INTO wg_peers (name, tunnel_ip, public_key, keepalive_secs, created_unix) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                name,
+                tunnel_ip.to_string(),
+                public_key,
+                keepalive_secs.map(i64::from),
+                unix_now()
+            ],
+        )
+        .map_err(|err| {
+            conflict_or(
+                err,
+                format!("peer already exists for {tunnel_ip} or that public key"),
             )
-            .map_err(|err| {
-                conflict_or(
-                    err,
-                    format!("peer already exists for {tunnel_ip} or that public key"),
-                )
-            })?;
-        }
-        let id = self.conn().last_insert_rowid();
-        self.wireguard_peer(id)?
-            .ok_or_else(|| Error::State("peer disappeared after insert".into()))
+        })?;
+        let id = tx.last_insert_rowid();
+        let row = tx
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM wg_peers WHERE id = ?1"),
+                params![id],
+                peer_row,
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(|| Error::State("peer disappeared after insert".into()))?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     pub fn set_wireguard_peer_name(&self, id: i64, name: &str) -> Result<()> {

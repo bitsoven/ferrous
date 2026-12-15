@@ -178,6 +178,39 @@ fn restore_replaces_configuration_and_preserves_target_secrets() {
 }
 
 #[test]
+fn restore_clears_runtime_dhcp_leases_and_declines() {
+    let doc = source_doc();
+    let target = Store::open(None).expect("target");
+    let now = crate::state::unix_now();
+    target
+        .upsert_dhcp_lease(&crate::state::DhcpLeaseRow {
+            mac: "aa:bb:cc:dd:ee:99".into(),
+            ip: "192.168.1.150".parse().expect("ip"),
+            hostname: Some("old".into()),
+            expires_unix: Some(now + 3600),
+            is_static: false,
+            updated_unix: now,
+        })
+        .expect("lease");
+    target
+        .decline_dhcp_ip("192.168.1.151".parse().expect("ip"), now)
+        .expect("decline");
+    assert_eq!(target.dhcp_leases().expect("leases").len(), 1);
+    assert_eq!(target.dhcp_declined_ips(0).expect("declined").len(), 1);
+
+    restore(&target, doc).expect("restore");
+    assert!(
+        target.dhcp_leases().expect("leases").is_empty(),
+        "restored backup excludes runtime leases"
+    );
+    assert!(
+        target.dhcp_declined_ips(0).expect("declined").is_empty(),
+        "restored backup clears declined addresses"
+    );
+    assert_eq!(target.dhcp_static_leases().expect("statics").len(), 1);
+}
+
+#[test]
 fn restore_rejects_invalid_documents_atomically() {
     let target = populated_store();
     let before = snapshot_of_store(&target).expect("snapshot before");
@@ -213,6 +246,10 @@ fn restore_rejects_invalid_documents_atomically() {
     bad_blocking.data.blocking.mode = "drop".into();
     let mut bad_dhcp = base.clone();
     bad_dhcp.data.dhcp.settings.gateway = "192.168.1.150".into();
+    let mut bad_static_outside = base.clone();
+    bad_static_outside.data.dhcp.static_leases[0].ip = "192.168.2.50".into();
+    let mut bad_static_gateway = base.clone();
+    bad_static_gateway.data.dhcp.static_leases[0].ip = "192.168.1.1".into();
     let mut dup_list_url = base.clone();
     let mut extra_list = dup_list_url.data.lists[0].clone();
     extra_list.id = 99;
@@ -238,6 +275,8 @@ fn restore_rejects_invalid_documents_atomically() {
         ("duplicate lease", dup_lease),
         ("bad blocking", bad_blocking),
         ("bad dhcp", bad_dhcp),
+        ("static lease outside dhcp subnet", bad_static_outside),
+        ("static lease on dhcp gateway", bad_static_gateway),
         ("duplicate list url", dup_list_url),
         ("bad query log", bad_querylog),
         ("bad device", bad_device),

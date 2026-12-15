@@ -274,6 +274,29 @@ fn static_lease_validation_normalizes_mac_hostname_and_ip() {
 }
 
 #[test]
+fn static_ip_is_checked_against_configured_dhcp_network() {
+    let configured = settings();
+    assert!(configured.validate_static_ip(ip("192.168.1.20")).is_ok());
+    assert!(configured.validate_static_ip(ip("192.168.1.105")).is_ok());
+    for (address, case) in [
+        ("192.168.1.1", "gateway"),
+        ("192.168.1.0", "network"),
+        ("192.168.1.255", "broadcast"),
+        ("10.0.0.20", "outside subnet"),
+    ] {
+        assert!(
+            configured.validate_static_ip(ip(address)).is_err(),
+            "case {case}"
+        );
+    }
+
+    // Defaults with no range/gateway keep accepting any unicast address.
+    let defaults =
+        DhcpSettings::from_row(&crate::state::DhcpSettingsRow::default()).expect("defaults");
+    assert!(defaults.validate_static_ip(ip("10.0.0.20")).is_ok());
+}
+
+#[test]
 fn static_lease_validation_rejects_bad_values() {
     let cases = [
         ("aabbcc", "192.168.1.20"),

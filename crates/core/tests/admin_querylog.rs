@@ -140,7 +140,7 @@ async fn querylog_settings_search_anonymization_and_live_retention() {
     let mut page = json!({ "total": 0 });
     for _ in 0..60 {
         page = json_of(
-            http.get(format!("{base}/api/querylog?client=127.0.0.1"))
+            http.get(format!("{base}/api/querylog?q=tracker"))
                 .send()
                 .await
                 .expect("querylog"),
@@ -159,7 +159,31 @@ async fn querylog_settings_search_anonymization_and_live_retention() {
     // The 20-day-old row survives while retention is 30 days.
     assert_eq!(old_row_count(&qlog, now_unix() - 10 * 86_400), 1);
 
-    // Search is case-insensitive substring matching on domain/client/reason.
+    // While anonymized, raw client filtering is rejected and client search
+    // cannot match raw IP columns.
+    let client_filter = http
+        .get(format!("{base}/api/querylog?client=127.0.0.1"))
+        .send()
+        .await
+        .expect("client filter");
+    assert_eq!(
+        client_filter.status(),
+        400,
+        "anonymized client filter must be rejected"
+    );
+    let raw_ip_search = json_of(
+        http.get(format!("{base}/api/querylog?q=127.0.0.1"))
+            .send()
+            .await
+            .expect("raw ip search"),
+    )
+    .await;
+    assert_eq!(
+        raw_ip_search["total"], 0,
+        "anonymized search must not match raw client IPs"
+    );
+
+    // Search is case-insensitive substring matching on domain/reason.
     let search = json_of(
         http.get(format!("{base}/api/querylog?q=TRACKER"))
             .send()
@@ -177,6 +201,24 @@ async fn querylog_settings_search_anonymization_and_live_retention() {
     )
     .await;
     assert_eq!(missing["total"], 0);
+
+    // API-added list locations must be public http(s) URLs; local paths and
+    // private literal hosts are rejected before anything is stored.
+    for bad_url in [
+        "http://127.0.0.1/list.txt",
+        "http://192.168.1.10/list.txt",
+        "http://[::1]/list.txt",
+        "/tmp/local-list.txt",
+        "ftp://lists.example/list.txt",
+    ] {
+        let response = http
+            .post(format!("{base}/api/lists"))
+            .json(&json!({ "url": bad_url }))
+            .send()
+            .await
+            .expect("bad list url");
+        assert_eq!(response.status(), 400, "{bad_url}");
+    }
 
     // Stats expose topQueried and anonymize topClients keys.
     let stats = json_of(
@@ -256,6 +298,25 @@ async fn querylog_settings_search_anonymization_and_live_retention() {
     )
     .await;
     assert_eq!(raw["entries"][0]["client"], "127.0.0.1");
+    let raw_ip_search = json_of(
+        http.get(format!("{base}/api/querylog?q=127.0.0.1"))
+            .send()
+            .await
+            .expect("raw ip search"),
+    )
+    .await;
+    assert!(
+        raw_ip_search["total"].as_u64().unwrap_or(0) >= 1,
+        "client search works again once anonymization is disabled"
+    );
+    let client_filter = json_of(
+        http.get(format!("{base}/api/querylog?client=127.0.0.1"))
+            .send()
+            .await
+            .expect("client filter"),
+    )
+    .await;
+    assert!(client_filter["total"].as_u64().unwrap_or(0) >= 1);
 
     // Invalid settings are rejected and leave the saved values untouched.
     for body in [

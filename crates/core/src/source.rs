@@ -1,11 +1,16 @@
 //! Fetching and compiling a single blocklist subscription.
 
+use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use ferrous_blocklist::{Engine, Format, detect, parse};
 use tracing::info;
 
 use crate::error::{Error, Result};
+
+/// Hard cap on a downloaded or local list file, enforced before parsing.
+pub(crate) const MAX_LIST_BYTES: usize = 64 * 1024 * 1024;
 
 /// Outcome of compiling one list, as recorded in the store and shown by the API.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -21,6 +26,9 @@ pub(crate) struct LoadOutcome {
 pub(crate) fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
+        // List fetches never follow redirects: a redirect could bounce to a
+        // private/internal target or a non-HTTP scheme.
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("ferrous/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|err| Error::ListFetch(err.to_string()))
@@ -29,6 +37,94 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
 /// True for subscriptions fetched over HTTP(S), as opposed to local files.
 pub(crate) fn is_remote(location: &str) -> bool {
     location.starts_with("http://") || location.starts_with("https://")
+}
+
+/// Validates a list location: HTTP(S) URLs are parsed and rejected when their
+/// host is a literal private/loopback/link-local/multicast address. Local
+/// paths are only accepted when `allow_local` is true (config/backup restore).
+pub(crate) fn validate_list_location(
+    location: &str,
+    allow_local: bool,
+) -> std::result::Result<(), String> {
+    let location = location.trim();
+    if location.is_empty() {
+        return Err("list url must not be empty".into());
+    }
+    if is_remote(location) {
+        return validate_remote_url(location);
+    }
+    if location.contains("://") {
+        return Err(format!(
+            "unsupported list url scheme in `{location}`: use http:// or https://"
+        ));
+    }
+    if !allow_local {
+        return Err("list url must be an http:// or https:// URL".into());
+    }
+    if location.chars().any(|ch| ch == '\0') {
+        return Err("list path contains a NUL character".into());
+    }
+    Ok(())
+}
+
+fn validate_remote_url(location: &str) -> std::result::Result<(), String> {
+    let parsed = reqwest::Url::parse(location)
+        .map_err(|err| format!("invalid list url `{location}`: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "unsupported list url scheme `{}`: use http:// or https://",
+            parsed.scheme()
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("list url `{location}` has no host"))?;
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    if let Ok(ip) = bare.parse::<IpAddr>()
+        && is_disallowed_host(ip)
+    {
+        return Err(format!(
+            "list url host `{host}` must not be a private, loopback, link-local or multicast address"
+        ));
+    }
+    Ok(())
+}
+
+fn is_disallowed_host(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_disallowed_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_v4(v4);
+            }
+            v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+        }
+    }
+}
+
+fn is_disallowed_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    a == 0
+        || a == 10
+        || a == 127
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 168)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b == 18 || b == 19))
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_unspecified()
 }
 
 /// Downloads and compiles one list. A list that fails yields its error string
@@ -58,8 +154,7 @@ pub(crate) fn load_local(
     location: &str,
     format: &str,
 ) -> std::result::Result<(Engine, LoadOutcome), String> {
-    let path = location.strip_prefix("file://").unwrap_or(location);
-    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let text = read_local_bounded(location)?;
     parse_text(format, &text, location)
 }
 
@@ -108,9 +203,29 @@ pub(crate) fn build_allowlist(patterns: &[String]) -> Engine {
     engine
 }
 
+fn read_local_bounded(location: &str) -> std::result::Result<String, String> {
+    let path = location.strip_prefix("file://").unwrap_or(location);
+    let metadata = std::fs::metadata(path).map_err(|err| err.to_string())?;
+    if !metadata.is_file() {
+        return Err("list path is not a regular file".into());
+    }
+    if metadata.len() > MAX_LIST_BYTES as u64 {
+        return Err(format!("list exceeds {MAX_LIST_BYTES} bytes"));
+    }
+    let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LIST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    if bytes.len() > MAX_LIST_BYTES {
+        return Err(format!("list exceeds {MAX_LIST_BYTES} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "list is not valid UTF-8".to_string())
+}
+
 async fn fetch_text(client: &reqwest::Client, location: &str) -> Result<String> {
     if is_remote(location) {
-        let response = client
+        let mut response = client
             .get(location)
             .send()
             .await
@@ -121,13 +236,34 @@ async fn fetch_text(client: &reqwest::Client, location: &str) -> Result<String> 
                 response.status()
             )));
         }
-        response
-            .text()
-            .await
-            .map_err(|err| Error::ListFetch(format!("{location}: {err}")))
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_LIST_BYTES as u64)
+        {
+            return Err(Error::ListFetch(format!(
+                "{location}: list exceeds {MAX_LIST_BYTES} bytes"
+            )));
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|err| Error::ListFetch(format!("{location}: {err}")))?;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            if bytes.len().saturating_add(chunk.len()) > MAX_LIST_BYTES {
+                return Err(Error::ListFetch(format!(
+                    "{location}: list exceeds {MAX_LIST_BYTES} bytes"
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| Error::ListFetch(format!("{location}: list is not valid UTF-8")))
     } else {
-        let path = location.strip_prefix("file://").unwrap_or(location);
-        Ok(std::fs::read_to_string(path)?)
+        read_local_bounded(location).map_err(|err| Error::ListFetch(format!("{location}: {err}")))
     }
 }
 
@@ -178,5 +314,139 @@ mod tests {
             engine.classify("other.example"),
             ferrous_blocklist::Verdict::Unlisted
         );
+    }
+
+    #[test]
+    fn list_location_validation_accepts_http_and_rejects_private_or_local() {
+        for valid in [
+            "http://lists.example/block.txt",
+            "https://lists.example:8443/list.txt?token=abc",
+            "https://203.0.113.10/list.txt",
+        ] {
+            assert!(validate_list_location(valid, false).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "http://127.0.0.1/list.txt",
+            "http://10.0.0.5/list.txt",
+            "http://172.16.0.1/list.txt",
+            "http://192.168.1.1/list.txt",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]/list.txt",
+            "http://[fd00::1]/list.txt",
+            "http://224.0.0.1/list.txt",
+            "http://0.0.0.0/list.txt",
+            "ftp://lists.example/list.txt",
+            "file:///tmp/list.txt",
+            "/tmp/local-list.txt",
+            "relative-list.txt",
+            "http://",
+        ] {
+            assert!(
+                validate_list_location(invalid, false).is_err(),
+                "{invalid} should be rejected for API-added lists"
+            );
+        }
+        assert!(validate_list_location("/tmp/local-list.txt", true).is_ok());
+        assert!(validate_list_location("http://192.168.1.1/list.txt", true).is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_local_file_before_reading() {
+        let path = std::env::temp_dir().join(format!(
+            "ferrous-source-big-{}-{}.txt",
+            std::process::id(),
+            "oversize"
+        ));
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(MAX_LIST_BYTES as u64 + 1).expect("sparse");
+        drop(file);
+        let client = http_client().expect("client");
+        let err = load(&client, &path.to_string_lossy(), "auto")
+            .await
+            .expect_err("oversized local list");
+        assert!(err.contains("exceeds"), "{err}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    async fn spawn_http_response(
+        response: &'static [u8],
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let task = tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 512];
+            while !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let _ = stream.write_all(response).await;
+            let _ = stream.shutdown().await;
+        });
+        (addr, task)
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_http_response() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let task = tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n",
+                )
+                .await;
+            let chunk = vec![b'a'; 64 * 1024];
+            while stream.write_all(&chunk).await.is_ok() {}
+        });
+        let client = http_client().expect("client");
+        let err = load(&client, &format!("http://{addr}/big.txt"), "auto")
+            .await
+            .expect_err("oversized HTTP list");
+        assert!(err.contains("exceeds"), "{err}");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn rejects_http_redirects() {
+        let (addr, task) = spawn_http_response(
+            b"HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1/other.txt\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+        )
+        .await;
+        let client = http_client().expect("client");
+        let err = load(&client, &format!("http://{addr}/list.txt"), "auto")
+            .await
+            .expect_err("redirect must not be followed");
+        assert!(err.contains("HTTP 302"), "{err}");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn loads_small_http_list() {
+        let (addr, task) = spawn_http_response(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 24\r\nconnection: close\r\n\r\n0.0.0.0 ads.example.com\n",
+        )
+        .await;
+        let client = http_client().expect("client");
+        let (engine, outcome) = load(&client, &format!("http://{addr}/list.txt"), "auto")
+            .await
+            .expect("valid http list");
+        assert_eq!(outcome.blocked, 1);
+        assert!(engine.is_blocked("ads.example.com"));
+        task.abort();
     }
 }

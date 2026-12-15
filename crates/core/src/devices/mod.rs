@@ -2,7 +2,7 @@
 //! files, configured clients, WireGuard peers and query-log client IPs into an
 //! in-memory inventory. No active scanning and no PTR lookups.
 //!
-//! Snapshots refresh in the background every 15 s and lazily on API reads when
+//! Snapshots refresh in the background every 60 s and lazily on API reads when
 //! older than 2 s. User overrides (label, device type) live in the state DB.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ mod tests;
 pub(crate) use types::normalize_mac;
 use types::{ClientRecord, DeviceRecord, DnsActivity, Observations, WgPeer};
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const LAZY_REFRESH_AFTER: Duration = Duration::from_secs(2);
 const QUERY_WINDOW_SECS: i64 = 24 * 60 * 60;
 

@@ -26,6 +26,7 @@ impl ApiBackend {
         if url.is_empty() {
             return Err(ApiError::Invalid("url must not be empty".into()));
         }
+        crate::source::validate_list_location(url, false).map_err(ApiError::Invalid)?;
         let format = new.format.unwrap_or_else(|| "auto".to_string());
         ferrous_blocklist::Format::parse_name(&format)
             .map_err(|err| ApiError::Invalid(err.to_string()))?;

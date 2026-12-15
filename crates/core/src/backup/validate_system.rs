@@ -119,6 +119,7 @@ fn validate_dhcp(raw: &BackupDhcp) -> Result<(DhcpSettings, Vec<ValidStaticLease
         let (mac, ip, hostname) =
             crate::dhcp::validate_static_lease(&lease.mac, &lease.ip, lease.hostname.as_deref())
                 .map_err(Error::Config)?;
+        settings.validate_static_ip(ip).map_err(Error::Config)?;
         if !macs.insert(mac.clone()) {
             return Err(config_error(format!("duplicate static lease MAC `{mac}`")));
         }

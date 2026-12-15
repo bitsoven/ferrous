@@ -184,6 +184,23 @@ async fn dhcp_server_leases_static_leases_and_persistence() {
         .await
         .expect("duplicate static");
     assert_eq!(duplicate_static.status(), 409);
+    // Static reservations are checked against the configured DHCP network.
+    for bad_ip in ["10.0.0.1", "10.0.0.0", "10.0.0.255", "10.0.1.50"] {
+        let rejected = http
+            .post(format!("{base}/api/dhcp/static-leases"))
+            .json(&json!({ "mac": "02:00:00:00:00:98", "ip": bad_ip }))
+            .send()
+            .await
+            .expect("bad static ip");
+        assert_eq!(rejected.status(), 400, "{bad_ip}");
+    }
+    let bad_patch = http
+        .patch(format!("{base}/api/dhcp/static-leases/{static_id}"))
+        .json(&json!({ "mac": mac_text(MAC_STATIC), "ip": "10.0.0.1" }))
+        .send()
+        .await
+        .expect("bad static patch");
+    assert_eq!(bad_patch.status(), 400);
     let missing_static = http
         .patch(format!("{base}/api/dhcp/static-leases/9999"))
         .json(&json!({ "mac": "02:00:00:00:00:99", "ip": "10.0.0.104" }))
