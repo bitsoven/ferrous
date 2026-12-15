@@ -509,7 +509,7 @@
     {#snippet actions()}
       <button class="btn" onclick={load} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
-        {loading ? 'Refreshing…' : 'Reload'}
+        {loading ? 'Refreshing…' : 'Refresh'}
       </button>
     {/snippet}
   </PageHeader>
@@ -682,22 +682,22 @@
       <p class="empty">No clients configured. All devices use every enabled list.</p>
     {:else}
       <div class="table-wrap">
-        <table class="wide" style="min-width: 960px">
+        <table class="wide table-clients">
           <thead>
             <tr>
               <th>Name</th>
-              <th>IP</th>
-              <th>Enabled</th>
+              <th class="hide-sm">IP</th>
+              <th class="hide-sm">Enabled</th>
               <th>Paused</th>
-              <th>Assigned lists</th>
-              <th>Blocked services</th>
+              <th class="hide-sm">Assigned lists</th>
+              <th class="hide-sm">Blocked services</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {#each clients as c (c.id)}
               <tr>
-                <td class="break" style="font-weight: 600; min-width: 8.5rem">
+                <td class="break client-name">
                   {c.name || '—'}
                   {#if rowErrors[c.id]}
                     <div class="alert alert-error small" role="alert" style="margin-top: 0.4rem; font-weight: 400">
@@ -705,8 +705,8 @@
                     </div>
                   {/if}
                 </td>
-                <td class="nowrap mono">{c.ip || '—'}</td>
-                <td>
+                <td class="nowrap mono hide-sm">{c.ip || '—'}</td>
+                <td class="hide-sm">
                   <label class="check">
                     <input
                       type="checkbox"
@@ -757,7 +757,7 @@
                     </div>
                   </div>
                 </td>
-                <td>
+                <td class="hide-sm">
                   {#if c.listIds.length === 0}
                     <span class="small muted">All enabled lists apply</span>
                   {:else}
@@ -771,7 +771,7 @@
                     </div>
                   {/if}
                 </td>
-                <td>
+                <td class="hide-sm">
                   {#if c.servicesOverride}
                     <span class="badge badge-warn" title={clientServiceSummary(c)}>
                       <Icon name="ban" size={11} />
@@ -998,12 +998,11 @@
 
         <div class="field">
           <span id="pause-quick-label">Quick durations</span>
-          <div class="row" role="group" aria-labelledby="pause-quick-label">
+          <div class="seg" role="group" aria-labelledby="pause-quick-label">
             {#each QUICK_PAUSES as opt (opt.minutes)}
               <button
                 type="button"
-                class="btn btn-sm"
-                class:btn-primary={Number(pauseMinutesInput) === opt.minutes}
+                aria-pressed={Number(pauseMinutesInput) === opt.minutes}
                 disabled={pauseSaving}
                 onclick={() => (pauseMinutesInput = opt.minutes)}
               >
@@ -1040,3 +1039,22 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .client-name {
+    font-weight: 600;
+    min-width: 8.5rem;
+  }
+
+  @media (max-width: 640px) {
+    .client-name {
+      min-width: 0;
+    }
+
+    .table-clients th,
+    .table-clients td {
+      padding-left: 0.4rem;
+      padding-right: 0.4rem;
+    }
+  }
+</style>

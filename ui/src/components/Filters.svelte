@@ -662,7 +662,7 @@
     {#snippet actions()}
       <button type="button" class="btn" onclick={loadAll} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
-        {loading ? 'Refreshing…' : 'Reload'}
+        {loading ? 'Refreshing…' : 'Refresh'}
       </button>
     {/snippet}
   </PageHeader>
@@ -734,8 +734,7 @@
             </p>
             <button
               type="button"
-              class="btn shortcut-btn"
-              class:btn-primary={!(adultPresets.length > 0 && adultInstalled === adultPresets.length)}
+              class="btn btn-sm shortcut-btn"
               class:is-complete={adultPresets.length > 0 && adultInstalled === adultPresets.length}
               disabled={adultPresets.length === 0 || bulkBusy !== '' || anyInstalling || adultInstalled === adultPresets.length}
               aria-busy={bulkBusy === 'parental' && bulkProgress.key === 'parental' ? 'true' : 'false'}
@@ -800,7 +799,7 @@
                 {:else}
                   <button
                     type="button"
-                    class="btn btn-sm btn-primary"
+                    class="btn btn-sm"
                     disabled={safeSaving}
                     aria-busy={safeSaving ? 'true' : 'false'}
                     onclick={enableSafeSearch}
@@ -851,8 +850,7 @@
             </p>
             <button
               type="button"
-              class="btn shortcut-btn"
-              class:btn-primary={!(securityPresets.length > 0 && securityInstalled === securityPresets.length)}
+              class="btn btn-sm shortcut-btn"
               class:is-complete={securityPresets.length > 0 && securityInstalled === securityPresets.length}
               disabled={securityPresets.length === 0 || bulkBusy !== '' || anyInstalling || securityInstalled === securityPresets.length}
               aria-busy={bulkBusy === 'security' && bulkProgress.key === 'security' ? 'true' : 'false'}
@@ -992,7 +990,7 @@
                     {:else}
                       <button
                         type="button"
-                        class="btn btn-sm btn-primary preset-btn"
+                        class="btn btn-sm preset-btn"
                         disabled={busy}
                         aria-busy={busy ? 'true' : 'false'}
                         aria-label={`Add preset ${p.name}`}
@@ -1901,8 +1899,10 @@
   }
 
   .shortcut-btn {
-    width: 100%;
-    justify-content: center;
+    align-self: flex-start;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
   }
 
   .shortcut-btn.is-complete:disabled {

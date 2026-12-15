@@ -270,8 +270,8 @@ code {
   width: var(--sidebar-w);
   display: flex;
   flex-direction: column;
-  gap: 1.05rem;
-  padding: 1.15rem 0.9rem 0.95rem;
+  gap: 0.85rem;
+  padding: 0.95rem 0.9rem 0.85rem;
   background: var(--sidebar-bg);
   -webkit-backdrop-filter: blur(20px) saturate(1.25);
   backdrop-filter: blur(20px) saturate(1.25);
@@ -337,11 +337,11 @@ code {
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 0.14rem;
+  gap: 0.1rem;
 }
 
 .nav-label {
-  padding: 0 0.6rem 0.4rem;
+  padding: 0 0.6rem 0.3rem;
   font-size: 0.65rem;
   font-weight: 650;
   text-transform: uppercase;
@@ -350,7 +350,7 @@ code {
 }
 
 .nav-label:not(:first-child) {
-  margin-top: 0.7rem;
+  margin-top: 0.6rem;
 }
 
 /* Hub tab bar shared by Dashboard, Clients & devices, Filtering and Network. */
@@ -360,6 +360,7 @@ code {
   overflow-x: auto;
   flex-wrap: nowrap;
   scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
 }
 
 .hub-tabs button {
@@ -378,9 +379,9 @@ code {
   appearance: none;
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.6rem;
   width: 100%;
-  padding: 0.56rem 0.65rem;
+  padding: 0.5rem 0.62rem;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -442,8 +443,8 @@ code {
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
-  padding-top: 0.85rem;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--border-soft);
 }
 
@@ -1032,6 +1033,24 @@ input[type='checkbox']:disabled {
   flex: 0 1 140px;
 }
 
+/* Two-up rows for related short inputs; collapses to one column on phones. */
+.form-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.8rem;
+  align-items: start;
+}
+
+.form-cols .span-2 {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 640px) {
+  .form-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- Buttons ---------- */
 button {
   font: inherit;
@@ -1201,7 +1220,8 @@ button {
   color: var(--text);
 }
 
-.seg button[aria-pressed='true'] {
+.seg button[aria-pressed='true'],
+.seg button[aria-selected='true'] {
   background: var(--surface);
   color: var(--accent-ink);
   box-shadow:
@@ -1379,6 +1399,18 @@ table {
 /* Wide tables scroll inside their wrapper on narrow screens instead of crushing columns. */
 .table-wrap table.wide {
   min-width: 620px;
+}
+
+.table-wrap table.table-clients {
+  min-width: 960px;
+}
+
+.table-wrap table.table-devices {
+  min-width: 880px;
+}
+
+.table-wrap table.table-querylog {
+  min-width: 960px;
 }
 
 th,
@@ -2763,8 +2795,38 @@ th.num {
     grid-template-columns: 1fr;
   }
 
+  .device-cell {
+    min-width: 0;
+  }
+
   .cat-chip {
     min-height: 2.25rem;
+  }
+
+  /* Low-priority columns leave the DOM layout on phones so actions stay close. */
+  .table-wrap th.hide-sm,
+  .table-wrap td.hide-sm {
+    display: none;
+  }
+
+  .table-wrap table.table-clients,
+  .table-wrap table.table-devices,
+  .table-wrap table.table-querylog {
+    min-width: 0;
+  }
+
+  .table-wrap table.table-devices th,
+  .table-wrap table.table-devices td {
+    padding-left: 0.4rem;
+    padding-right: 0.4rem;
+  }
+
+  .table-wrap table.table-devices td.nowrap {
+    white-space: normal;
+  }
+
+  .cell-actions {
+    min-width: 0;
   }
 }
 
@@ -2822,6 +2884,8 @@ th.num {
 
   .sidebar {
     width: min(304px, 86vw);
+    gap: 0.9rem;
+    padding: 1rem 0.9rem 0.95rem;
     background: var(--bg-elev);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -2832,6 +2896,19 @@ th.num {
     transition:
       transform 0.2s var(--ease),
       visibility 0s linear 0.2s;
+  }
+
+  .nav {
+    gap: 0.16rem;
+  }
+
+  .nav-item {
+    padding: 0.6rem 0.65rem;
+    min-height: 2.75rem;
+  }
+
+  .nav-label:not(:first-child) {
+    margin-top: 0.7rem;
   }
 
   .nav-open .sidebar {

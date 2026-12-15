@@ -286,18 +286,18 @@
       </p>
     {:else}
       <div class="table-wrap" aria-busy={loading}>
-        <table class="wide" style="min-width: 960px">
+        <table class="wide table-querylog">
           <thead>
             <tr>
-              <th>Time (local)</th>
-              <th>Client</th>
+              <th class="hide-sm">Time (local)</th>
+              <th class="hide-sm">Client</th>
               <th>Name</th>
-              <th>Type</th>
-              <th>Rcode</th>
-              <th>Category</th>
+              <th class="hide-sm">Type</th>
+              <th class="hide-sm">Rcode</th>
+              <th class="hide-sm">Category</th>
               <th>Blocked</th>
-              <th>Reason</th>
-              <th class="num">Latency</th>
+              <th class="hide-sm">Reason</th>
+              <th class="num hide-sm">Latency</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -305,12 +305,12 @@
             {#each entries as e, i (offset + i)}
               {@const domain = ruleDomain(e)}
               <tr>
-                <td class="nowrap small">{fmtTime(e.ts)}</td>
-                <td class="nowrap mono">{e.client || '—'}</td>
-                <td class="break mono" style="min-width: 7.5rem">{e.name || '—'}</td>
-                <td class="nowrap">{e.qtype || '—'}</td>
-                <td class="nowrap small">{fmtRcode(e.rcode)}</td>
-                <td>
+                <td class="nowrap small hide-sm">{fmtTime(e.ts)}</td>
+                <td class="nowrap mono hide-sm">{e.client || '—'}</td>
+                <td class="break mono ql-name">{e.name || '—'}</td>
+                <td class="nowrap hide-sm">{e.qtype || '—'}</td>
+                <td class="nowrap small hide-sm">{fmtRcode(e.rcode)}</td>
+                <td class="hide-sm">
                   {#if e.category}
                     <span class="chip">{e.category}</span>
                   {:else}
@@ -322,7 +322,7 @@
                     {e.blocked ? 'Blocked' : 'Forwarded'}
                   </span>
                 </td>
-                <td class="reason-cell">
+                <td class="reason-cell hide-sm">
                   {#if e.reason}
                     <span class="badge badge-muted reason-badge" style="font-weight: 600">
                       {fmtReason(e.reason, serviceNames)}
@@ -331,7 +331,7 @@
                     <span class="muted">—</span>
                   {/if}
                 </td>
-                <td class="num">{fmtLatencyMs(e.latencyUs)}</td>
+                <td class="num hide-sm">{fmtLatencyMs(e.latencyUs)}</td>
                 <td class="nowrap">
                   {#if domain}
                     <div class="row-actions">
@@ -483,6 +483,16 @@
   .table-wrap table.wide td {
     padding-left: 0.5rem;
     padding-right: 0.5rem;
+  }
+
+  .ql-name {
+    min-width: 7.5rem;
+  }
+
+  @media (max-width: 640px) {
+    .ql-name {
+      min-width: 0;
+    }
   }
 
   .row-actions {

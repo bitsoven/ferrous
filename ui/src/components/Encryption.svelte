@@ -229,41 +229,43 @@
         {/if}
 
         <form class="stack-sm" onsubmit={saveListeners} novalidate>
-          <label class="field">
-            <span>DoT listen address</span>
-            <input
-              type="text"
-              name="tlsListen"
-              placeholder="0.0.0.0:853"
-              autocomplete="off"
-              spellcheck="false"
-              disabled={saving}
-              bind:value={form.tlsListen}
-              oninput={() => (listenerError = '')}
-              aria-describedby="tls-listen-hint"
-            />
-            <p id="tls-listen-hint" class="small muted hint">
-              ADDR:PORT for DNS-over-TLS. Leave empty to disable DoT.
-            </p>
-          </label>
+          <div class="form-cols">
+            <label class="field">
+              <span>DoT listen address</span>
+              <input
+                type="text"
+                name="tlsListen"
+                placeholder="0.0.0.0:853"
+                autocomplete="off"
+                spellcheck="false"
+                disabled={saving}
+                bind:value={form.tlsListen}
+                oninput={() => (listenerError = '')}
+                aria-describedby="tls-listen-hint"
+              />
+              <p id="tls-listen-hint" class="small muted hint">
+                ADDR:PORT for DNS-over-TLS. Leave empty to disable DoT.
+              </p>
+            </label>
 
-          <label class="field">
-            <span>DoH listen address</span>
-            <input
-              type="text"
-              name="dohListen"
-              placeholder="0.0.0.0:443"
-              autocomplete="off"
-              spellcheck="false"
-              disabled={saving}
-              bind:value={form.dohListen}
-              oninput={() => (listenerError = '')}
-              aria-describedby="doh-listen-hint"
-            />
-            <p id="doh-listen-hint" class="small muted hint">
-              ADDR:PORT for DNS-over-HTTPS. Leave empty to disable DoH.
-            </p>
-          </label>
+            <label class="field">
+              <span>DoH listen address</span>
+              <input
+                type="text"
+                name="dohListen"
+                placeholder="0.0.0.0:443"
+                autocomplete="off"
+                spellcheck="false"
+                disabled={saving}
+                bind:value={form.dohListen}
+                oninput={() => (listenerError = '')}
+                aria-describedby="doh-listen-hint"
+              />
+              <p id="doh-listen-hint" class="small muted hint">
+                ADDR:PORT for DNS-over-HTTPS. Leave empty to disable DoH.
+              </p>
+            </label>
+          </div>
 
           <label class="field">
             <span>DoH path</span>
@@ -345,7 +347,7 @@
               <textarea
                 class="pem-input"
                 name="certPem"
-                rows="5"
+                rows="4"
                 placeholder="-----BEGIN CERTIFICATE-----&#10;…"
                 autocomplete="off"
                 autocapitalize="off"
@@ -371,7 +373,7 @@
               <textarea
                 class="pem-input"
                 name="keyPem"
-                rows="5"
+                rows="4"
                 placeholder="-----BEGIN PRIVATE KEY-----&#10;…"
                 autocomplete="off"
                 autocapitalize="off"
@@ -472,7 +474,7 @@
   .enc-card {
     display: flex;
     flex-direction: column;
-    gap: 0.8rem;
+    gap: 0.7rem;
   }
 
   .enc-card .card-head {
@@ -523,7 +525,7 @@
   .stack-sm {
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
+    gap: 0.6rem;
     min-width: 0;
   }
 
@@ -543,11 +545,11 @@
 
   .pem-input {
     width: 100%;
-    min-height: 7.5rem;
+    min-height: 6.25rem;
     resize: vertical;
     font-family: var(--mono);
-    font-size: 0.78rem;
-    line-height: 1.45;
+    font-size: 0.76rem;
+    line-height: 1.4;
   }
 
   .file-row {
@@ -585,9 +587,11 @@
   }
 
   .warn-box {
+    padding: 0.5rem 0.65rem;
     background: var(--warn-soft);
     border-color: color-mix(in srgb, var(--warn) 28%, transparent);
     color: var(--warn);
+    font-size: 0.82rem;
   }
 
   @media (max-width: 760px) {

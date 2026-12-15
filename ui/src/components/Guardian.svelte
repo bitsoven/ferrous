@@ -128,7 +128,7 @@
     {#snippet actions()}
       <button class="btn" onclick={load} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
-        {loading ? 'Refreshing…' : 'Reload'}
+        {loading ? 'Refreshing…' : 'Refresh'}
       </button>
     {/snippet}
   </PageHeader>
@@ -181,7 +181,7 @@
           {:else}
             <div class="row" style="margin-top: 0.75rem">
               <button
-                class="btn btn-danger"
+                class="btn"
                 disabled={toggleBusy}
                 onclick={() => updateHousehold(() => api.updateGuardian({ householdPaused: true }))}
               >
