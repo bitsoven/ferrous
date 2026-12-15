@@ -263,9 +263,11 @@ for target in "${TARGETS[@]}"; do
     echo "release.sh: warning: no strip tool found; $target binary is unstripped" >&2
   fi
 
-  mkdir -p "$stage/$target"
+  mkdir -p "$stage/$target/ui"
   cp "$bin" "$stage/$target/ferrous"
   chmod 0755 "$stage/$target/ferrous"
+  cp -R "$ROOT/ui/dist/." "$stage/$target/ui/"
+  cp "$ROOT/packaging/ferrous.service" "$stage/$target/ferrous.service"
 done
 
 # Package only after every target built, so a failure never yields a partial dist.
@@ -275,7 +277,7 @@ sums="$stage/SHA256SUMS"
 : > "$sums"
 for target in "${TARGETS[@]}"; do
   name="ferrous-${version}-${target}.tar.gz"
-  COPYFILE_DISABLE=1 tar -C "$stage/$target" -czf "$dist/$name" ferrous
+  COPYFILE_DISABLE=1 tar -C "$stage/$target" -czf "$dist/$name" ferrous ui ferrous.service
   printf '%s  %s\n' "$(sha256_of "$dist/$name")" "$name" >> "$sums"
 done
 cp "$sums" "$dist/SHA256SUMS"
