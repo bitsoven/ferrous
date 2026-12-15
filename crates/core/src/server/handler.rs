@@ -10,7 +10,7 @@ use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseI
 use tracing::warn;
 
 use super::Forwarder;
-use super::query::{LogFields, QueryMeta, query_meta, unix_now};
+use super::query::{LogFields, QueryMeta, log_identity, query_meta, unix_now};
 use crate::cache::Key;
 use crate::dns_settings::runtime;
 use crate::error::Result;
@@ -27,22 +27,30 @@ impl RequestHandler for Forwarder {
     ) -> ResponseInfo {
         let started = Instant::now();
         let meta = query_meta(request);
+        let fallback = log_identity(request);
         let (info, fields) = self
             .answer(request, &mut response_handle, meta.as_ref())
             .await;
 
-        if let (Some(log), Some(meta)) = (&self.query_log, &meta) {
-            log.log(LogEntry {
-                ts_unix: unix_now(),
-                client: request.src().ip().to_string(),
-                name: meta.name.clone(),
-                qtype: u16::from(meta.qtype),
-                rcode: u16::from(info.response_code),
-                blocked: fields.blocked,
-                latency_us: started.elapsed().as_micros() as u64,
-                category: fields.category,
-                reason: fields.reason,
-            });
+        if let Some(log) = &self.query_log {
+            let identity = match (&meta, fallback) {
+                (Some(meta), _) => Some((meta.name.clone(), u16::from(meta.qtype))),
+                (None, Some(identity)) => Some(identity),
+                (None, None) => None,
+            };
+            if let Some((name, qtype)) = identity {
+                log.log(LogEntry {
+                    ts_unix: unix_now(),
+                    client: request.src().ip().to_string(),
+                    name,
+                    qtype,
+                    rcode: u16::from(info.response_code),
+                    blocked: fields.blocked,
+                    latency_us: started.elapsed().as_micros() as u64,
+                    category: fields.category,
+                    reason: fields.reason,
+                });
+            }
         }
         info
     }
@@ -71,6 +79,13 @@ impl Forwarder {
     ) -> (ResponseInfo, LogFields) {
         let client = request.src().ip();
 
+        let Some(meta) = meta else {
+            return (
+                reply(request, ResponseCode::FormErr, response_handle).await,
+                LogFields::blocked("malformed:query".to_string(), Some("malformed".to_string())),
+            );
+        };
+
         // "Block everything" cuts even allowlisted names.
         if let Some(reason) = self.guardian.pause_reason(client) {
             return (
@@ -93,10 +108,6 @@ impl Forwarder {
             );
         }
 
-        let Some(meta) = meta else {
-            return self.forward(request, response_handle, None).await;
-        };
-
         if settings.disallows_domain(&meta.name) {
             return (
                 reply(request, ResponseCode::Refused, response_handle).await,
@@ -104,18 +115,25 @@ impl Forwarder {
             );
         }
 
+        if meta.qtype == RecordType::AAAA && !settings.enable_ipv6() {
+            return (
+                send_nodata(request, response_handle).await,
+                LogFields::default(),
+            );
+        }
+
         // Explicit rewrites first, then Safe Search; both sit before list and
         // service filtering so local names bypass blocklists but not pauses.
-        if let Some((info, reason)) = self
+        if let Some((info, fields)) = self
             .apply_safety(request, response_handle, &meta.name, meta.qtype)
             .await
         {
-            return (info, LogFields::rewritten(reason));
+            return (info, fields);
         }
 
         match self.filter.evaluate(client, &meta.name, meta.qtype) {
             Outcome::Allowed | Outcome::Unlisted => {
-                self.forward(request, response_handle, Some(meta)).await
+                self.forward(request, response_handle, meta).await
             }
             Outcome::Blocked { category } => {
                 if let Some(alert) =
@@ -153,8 +171,7 @@ impl Forwarder {
                         LogFields::blocked(reason, Some(category)),
                     )
                 } else {
-                    let (info, mut fields) =
-                        self.forward(request, response_handle, Some(meta)).await;
+                    let (info, mut fields) = self.forward(request, response_handle, meta).await;
                     if !fields.blocked && fields.category.is_none() {
                         fields.category = Some(category);
                     }
@@ -170,36 +187,26 @@ impl Forwarder {
         &self,
         request: &Request,
         response_handle: &mut R,
-        meta: Option<&QueryMeta>,
+        meta: &QueryMeta,
     ) -> (ResponseInfo, LogFields) {
         let settings = runtime::current(&self.dns);
-        if let Some(meta) = meta {
-            if meta.qtype == RecordType::AAAA && !settings.enable_ipv6() {
-                return (
-                    send_nodata(request, response_handle).await,
-                    LogFields::default(),
-                );
+        if let Some(mut cached) = self.cache_lookup(&meta.key) {
+            if settings.rebinding_blocks(&meta.name, &cached) {
+                return self.refuse_rebinding(request, response_handle).await;
             }
-            if let Some(mut cached) = self.cache_lookup(&meta.key) {
-                if settings.rebinding_blocks(&meta.name, &cached) {
-                    return self.refuse_rebinding(request, response_handle).await;
-                }
-                cached.metadata.id = request.metadata.id;
-                return (
-                    send_relayed(request, cached, response_handle).await,
-                    LogFields::default(),
-                );
-            }
+            cached.metadata.id = request.metadata.id;
+            return (
+                send_relayed(request, cached, response_handle).await,
+                LogFields::default(),
+            );
         }
 
-        match self.resolve(request, meta).await {
+        match self.resolve(request, Some(meta)).await {
             Ok(mut message) => {
-                if let Some(meta) = meta {
-                    if settings.rebinding_blocks(&meta.name, &message) {
-                        return self.refuse_rebinding(request, response_handle).await;
-                    }
-                    self.cache_store(&meta.key, &mut message);
+                if settings.rebinding_blocks(&meta.name, &message) {
+                    return self.refuse_rebinding(request, response_handle).await;
                 }
+                self.cache_store(&meta.key, &mut message);
                 (
                     send_relayed(request, message, response_handle).await,
                     LogFields::default(),
@@ -215,7 +222,7 @@ impl Forwarder {
         }
     }
 
-    async fn refuse_rebinding<R: ResponseHandler>(
+    pub(crate) async fn refuse_rebinding<R: ResponseHandler>(
         &self,
         request: &Request,
         response_handle: &mut R,

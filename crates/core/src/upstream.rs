@@ -1,59 +1,167 @@
 //! Upstream exchange: plain DNS over UDP, with a TCP retry for truncated
-//! answers.
+//! answers and undecodable UDP datagrams.
 //!
 //! The client's query bytes are relayed unchanged rather than re-encoded, so
 //! EDNS options and DNSSEC bits survive the hop untouched. One socket per query
 //! means the kernel picks a fresh source port and a reply can only arrive on the
-//! port it was sent from, so there is no shared id state to get wrong.
+//! port it was sent from, so there is no shared id state to get wrong. Every
+//! reply is checked against the expected id, opcode and question before use.
 
 use std::net::{Ipv6Addr, SocketAddr};
 
-use hickory_proto::op::Message;
+use hickory_proto::op::{Message, MessageType, OpCode};
+use hickory_proto::rr::{DNSClass, Name, RecordType};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tracing::debug;
 
 use crate::config::UPSTREAM_TIMEOUT;
 use crate::error::{Error, Result};
 
-/// 4096 is the largest UDP payload EDNS(0) clients commonly advertise; a reply
-/// bigger than this is truncated by the upstream and retried over TCP.
-const UDP_BUFFER: usize = 4096;
+/// Largest UDP payload the protocol can carry, so a large EDNS answer is not
+/// silently truncated by our own receive buffer.
+const UDP_BUFFER: usize = 65_535;
 
-/// Sends `query` to `upstream` and returns the decoded answer.
-pub(crate) async fn exchange(upstream: SocketAddr, query: &[u8]) -> Result<Message> {
-    let response = udp(upstream, query).await?;
-    let decoded = decode(upstream, &response)?;
+/// The request a reply must echo: header id/opcode and exact question list.
+#[derive(Debug, Clone)]
+pub(crate) struct ExpectedQuery {
+    id: u16,
+    op_code: OpCode,
+    questions: Vec<(Name, RecordType, DNSClass)>,
+}
 
-    if decoded.metadata.truncation {
-        debug!(%upstream, "truncated answer, retrying over tcp");
-        return tcp(upstream, query).await;
+impl ExpectedQuery {
+    pub(crate) fn from_parts(
+        id: u16,
+        op_code: OpCode,
+        questions: impl IntoIterator<Item = (Name, RecordType, DNSClass)>,
+    ) -> Self {
+        Self {
+            id,
+            op_code,
+            questions: questions.into_iter().collect(),
+        }
     }
 
-    Ok(decoded)
+    #[cfg(test)]
+    pub(crate) fn from_message(message: &Message) -> Self {
+        Self::from_parts(
+            message.metadata.id,
+            message.metadata.op_code,
+            message.queries.iter().map(|query| {
+                (
+                    query.name().clone(),
+                    query.query_type(),
+                    query.query_class(),
+                )
+            }),
+        )
+    }
 }
 
-fn decode(upstream: SocketAddr, bytes: &[u8]) -> Result<Message> {
-    Message::from_vec(bytes).map_err(|_| Error::UpstreamBadReply {
-        upstream,
-        reason: "response did not decode",
-    })
+/// Validates that `response` answers `expected`: response bit set, matching id
+/// and opcode, and an identical question section (name case/root agnostic).
+pub(crate) fn validate_response(
+    expected: &ExpectedQuery,
+    response: &Message,
+) -> std::result::Result<(), &'static str> {
+    if response.metadata.message_type != MessageType::Response {
+        return Err("response has wrong message type");
+    }
+    if response.metadata.id != expected.id {
+        return Err("response id does not match query");
+    }
+    if response.metadata.op_code != expected.op_code {
+        return Err("response opcode does not match query");
+    }
+    if response.queries.len() != expected.questions.len() {
+        return Err("response question section does not match query");
+    }
+    for (got, (want_name, want_type, want_class)) in
+        response.queries.iter().zip(&expected.questions)
+    {
+        if !got.name().eq_ignore_root(want_name)
+            || got.query_type() != *want_type
+            || got.query_class() != *want_class
+        {
+            return Err("response question section does not match query");
+        }
+    }
+    Ok(())
 }
 
-async fn udp(upstream: SocketAddr, query: &[u8]) -> Result<Vec<u8>> {
+/// Decodes bytes and validates the DNS reply against `expected`.
+pub(crate) fn decode_expected(
+    bytes: &[u8],
+    expected: &ExpectedQuery,
+) -> std::result::Result<Message, &'static str> {
+    let message = Message::from_vec(bytes).map_err(|_| "response did not decode")?;
+    validate_response(expected, &message)?;
+    Ok(message)
+}
+
+/// Sends `query` to `upstream` and returns the validated answer.
+pub(crate) async fn exchange(
+    upstream: SocketAddr,
+    query: &[u8],
+    expected: &ExpectedQuery,
+) -> Result<Message> {
+    let response = udp(upstream, query, expected).await?;
+
+    if response.metadata.truncation {
+        debug!(%upstream, "truncated answer, retrying over tcp");
+        return tcp(upstream, query, expected).await;
+    }
+
+    Ok(response)
+}
+
+async fn udp(upstream: SocketAddr, query: &[u8], expected: &ExpectedQuery) -> Result<Message> {
     let socket = UdpSocket::bind(unspecified(upstream)).await?;
     socket.connect(upstream).await?;
     socket.send(query).await?;
 
+    let deadline = Instant::now() + UPSTREAM_TIMEOUT;
     let mut buffer = vec![0u8; UDP_BUFFER];
-    let read = with_deadline(upstream, socket.recv(&mut buffer)).await?;
-
-    buffer.truncate(read);
-    Ok(buffer)
+    let mut decode_retry_error = None;
+    loop {
+        let read = match timeout_at(deadline, socket.recv(&mut buffer)).await {
+            Ok(Ok(read)) => read,
+            Ok(Err(err)) => return Err(Error::Io(err)),
+            Err(_) => {
+                return Err(decode_retry_error.unwrap_or(Error::UpstreamTimeout {
+                    upstream,
+                    timeout: UPSTREAM_TIMEOUT,
+                }));
+            }
+        };
+        let decoded = match Message::from_vec(&buffer[..read]) {
+            Ok(message) => message,
+            Err(_) => {
+                debug!(%upstream, "udp answer did not decode, retrying over tcp");
+                if decode_retry_error.is_none() {
+                    match tcp(upstream, query, expected).await {
+                        Ok(message) => return Ok(message),
+                        Err(err) => {
+                            debug!(%upstream, error = %err, "tcp retry after decode failure failed");
+                            decode_retry_error = Some(err);
+                        }
+                    }
+                }
+                continue;
+            }
+        };
+        match validate_response(expected, &decoded) {
+            Ok(()) => return Ok(decoded),
+            Err(reason) => {
+                debug!(%upstream, reason, "ignoring invalid udp answer");
+            }
+        }
+    }
 }
 
-async fn tcp(upstream: SocketAddr, query: &[u8]) -> Result<Message> {
+async fn tcp(upstream: SocketAddr, query: &[u8], expected: &ExpectedQuery) -> Result<Message> {
     let query_len = u16::try_from(query.len()).map_err(|_| Error::UpstreamBadReply {
         upstream,
         reason: "query too large for tcp framing",
@@ -68,7 +176,8 @@ async fn tcp(upstream: SocketAddr, query: &[u8]) -> Result<Message> {
     with_deadline(upstream, stream.write_all(&framed)).await?;
     let response = with_deadline(upstream, read_frame(&mut stream)).await?;
 
-    decode(upstream, &response)
+    decode_expected(&response, expected)
+        .map_err(|reason| Error::UpstreamBadReply { upstream, reason })
 }
 
 /// Reads one length-prefixed DNS message (RFC 1035 §4.2.2).
@@ -103,99 +212,4 @@ fn unspecified(peer: SocketAddr) -> SocketAddr {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use hickory_proto::op::{MessageType, OpCode, Query, ResponseCode};
-    use hickory_proto::rr::RecordType;
-    use tokio::net::TcpListener;
-
-    fn query_bytes() -> Vec<u8> {
-        let mut message = Message::new(0x1234, MessageType::Query, OpCode::Query);
-        message.add_query(Query::query(
-            "example.com.".parse().expect("valid name"),
-            RecordType::A,
-        ));
-        message.to_vec().expect("test query encodes")
-    }
-
-    fn reply_to(query: &[u8], truncated: bool) -> Vec<u8> {
-        let request = Message::from_vec(query).expect("test query decodes");
-        let mut response = Message::response(request.metadata.id, request.metadata.op_code);
-        response.metadata.recursion_available = true;
-        response.metadata.response_code = ResponseCode::NoError;
-        response.metadata.truncation = truncated;
-        response.to_vec().expect("test response encodes")
-    }
-
-    /// Upstream that serves UDP and TCP on the same port. `truncating` makes the
-    /// UDP side answer with the TC bit set, forcing the client to TCP.
-    async fn spawn_upstream(truncating: bool) -> SocketAddr {
-        let udp = UdpSocket::bind("127.0.0.1:0").await.expect("bind udp");
-        let addr = udp.local_addr().expect("local addr");
-        // Same port, different protocol: allowed, and it is what real upstreams do.
-        let tcp = TcpListener::bind(addr).await.expect("bind tcp");
-
-        tokio::spawn(async move {
-            let mut buffer = vec![0u8; 4096];
-            while let Ok((read, peer)) = udp.recv_from(&mut buffer).await {
-                let reply = reply_to(&buffer[..read], truncating);
-                let _ = udp.send_to(&reply, peer).await;
-            }
-        });
-
-        tokio::spawn(async move {
-            while let Ok((mut stream, _)) = tcp.accept().await {
-                let mut len = [0u8; 2];
-                if stream.read_exact(&mut len).await.is_err() {
-                    continue;
-                }
-                let mut query = vec![0u8; usize::from(u16::from_be_bytes(len))];
-                if stream.read_exact(&mut query).await.is_err() {
-                    continue;
-                }
-                let reply = reply_to(&query, false);
-                let mut framed = Vec::with_capacity(reply.len() + 2);
-                framed.extend_from_slice(&(reply.len() as u16).to_be_bytes());
-                framed.extend_from_slice(&reply);
-                let _ = stream.write_all(&framed).await;
-            }
-        });
-
-        addr
-    }
-
-    #[tokio::test]
-    async fn forwards_over_udp() {
-        let upstream = spawn_upstream(false).await;
-        let message = exchange(upstream, &query_bytes()).await.expect("exchange");
-
-        assert_eq!(message.metadata.id, 0x1234);
-        assert_eq!(message.metadata.response_code, ResponseCode::NoError);
-        assert!(!message.metadata.truncation);
-    }
-
-    #[tokio::test]
-    async fn retries_over_tcp_when_udp_answer_is_truncated() {
-        let upstream = spawn_upstream(true).await;
-        let message = exchange(upstream, &query_bytes()).await.expect("exchange");
-
-        assert!(!message.metadata.truncation, "tcp answer must be complete");
-        assert_eq!(message.metadata.response_code, ResponseCode::NoError);
-    }
-
-    #[tokio::test]
-    async fn reports_timeout_when_upstream_is_silent() {
-        // Bind then drop: the port stays unbound, so nothing answers.
-        let dead = {
-            let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
-            socket.local_addr().expect("addr")
-        };
-
-        let err = exchange(dead, &query_bytes()).await.expect_err("no reply");
-        assert!(
-            matches!(err, Error::UpstreamTimeout { .. } | Error::Io(_)),
-            "unexpected error: {err}"
-        );
-    }
-}
+mod tests;

@@ -7,11 +7,17 @@ use hickory_proto::op::Message;
 use reqwest::Client;
 
 use crate::error::{Error, Result};
+use crate::upstream::{ExpectedQuery, decode_expected};
 
 const DNS_MESSAGE: &str = "application/dns-message";
 
 /// One DoH exchange: POST the raw DNS query and decode the raw DNS answer.
-pub(crate) async fn exchange(client: &Client, url: &str, query: &[u8]) -> Result<Message> {
+pub(crate) async fn exchange(
+    client: &Client,
+    url: &str,
+    query: &[u8],
+    expected: &ExpectedQuery,
+) -> Result<Message> {
     let response = client
         .post(url)
         .header("content-type", DNS_MESSAGE)
@@ -32,7 +38,7 @@ pub(crate) async fn exchange(client: &Client, url: &str, query: &[u8]) -> Result
         .map_err(|err| Error::Tls(format!("{url}: {err}")))?;
 
     // UpstreamBadReply needs a SocketAddr, which a DoH URL does not provide.
-    Message::from_vec(&body).map_err(|_| Error::Tls(format!("{url}: response did not decode")))
+    decode_expected(&body, expected).map_err(|reason| Error::Tls(format!("{url}: {reason}")))
 }
 
 #[cfg(test)]
@@ -61,7 +67,9 @@ mod tests {
 
     const ANSWER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 
-    struct AnswerA;
+    struct AnswerA {
+        wrong_id: bool,
+    }
 
     #[async_trait]
     impl RequestHandler for AnswerA {
@@ -71,6 +79,9 @@ mod tests {
             mut response_handle: R,
         ) -> ResponseInfo {
             let mut metadata = Metadata::response_from_request(&request.metadata);
+            if self.wrong_id {
+                metadata.id = request.metadata.id.wrapping_add(1);
+            }
             metadata.recursion_available = true;
             metadata.response_code = ResponseCode::NoError;
 
@@ -111,6 +122,14 @@ mod tests {
     }
 
     async fn start_doh() -> DohServer {
+        start_doh_with(false).await
+    }
+
+    async fn start_doh_wrong_id() -> DohServer {
+        start_doh_with(true).await
+    }
+
+    async fn start_doh_with(wrong_id: bool) -> DohServer {
         let generated = rcgen::generate_simple_self_signed(vec![
             "localhost".to_string(),
             "127.0.0.1".to_string(),
@@ -127,7 +146,7 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        let mut server = Server::new(AnswerA);
+        let mut server = Server::new(AnswerA { wrong_id });
         server
             .register_https_listener(
                 listener,
@@ -163,11 +182,16 @@ mod tests {
         message.to_vec().expect("query encodes")
     }
 
+    fn expected(query: &[u8]) -> ExpectedQuery {
+        ExpectedQuery::from_message(&Message::from_vec(query).expect("query decodes"))
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn posts_query_over_https_h2_and_decodes_answer() {
         let doh = start_doh().await;
         let url = format!("{}/dns-query", doh.base);
-        let message = exchange(&doh.client, &url, &query_bytes(0x4321))
+        let query = query_bytes(0x4321);
+        let message = exchange(&doh.client, &url, &query, &expected(&query))
             .await
             .expect("exchange");
 
@@ -180,9 +204,10 @@ mod tests {
     async fn wrong_path_returns_error() {
         let doh = start_doh().await;
         let url = format!("{}/wrong-path", doh.base);
+        let query = query_bytes(0x1234);
         let result = tokio::time::timeout(
             Duration::from_secs(5),
-            exchange(&doh.client, &url, &query_bytes(0x1234)),
+            exchange(&doh.client, &url, &query, &expected(&query)),
         )
         .await
         .expect("does not hang");
@@ -242,6 +267,20 @@ mod tests {
         addr
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wrong_id_returns_error() {
+        let doh = start_doh_wrong_id().await;
+        let url = format!("{}/dns-query", doh.base);
+        let query = query_bytes(0x4321);
+        let err = exchange(&doh.client, &url, &query, &expected(&query))
+            .await
+            .expect_err("wrong id must fail");
+        assert!(
+            matches!(&err, Error::Tls(message) if message.contains("response id does not match query")),
+            "unexpected error: {err}"
+        );
+    }
+
     #[tokio::test]
     async fn non_success_status_returns_error() {
         let addr = spawn_h2c_status(0x8e).await;
@@ -250,7 +289,8 @@ mod tests {
             .build()
             .expect("client");
         let url = format!("http://{addr}/dns-query");
-        let err = exchange(&client, &url, &query_bytes(0x1234))
+        let query = query_bytes(0x1234);
+        let err = exchange(&client, &url, &query, &expected(&query))
             .await
             .expect_err("500 must fail");
         assert!(

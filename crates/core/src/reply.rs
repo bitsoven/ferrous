@@ -28,18 +28,19 @@ pub(crate) async fn send_relayed<R: ResponseHandler>(
         answers,
         authorities,
         additionals,
-        edns,
         ..
     } = message;
 
     // What we relay is a response, whatever the upstream put in its header.
     metadata.message_type = MessageType::Response;
 
-    // Relay the upstream's EDNS (extended DNS errors, cookies, ...) but never
-    // advertise a payload larger than the client asked for.
-    let mut edns = edns.or_else(|| request.edns.clone());
-    if let (Some(edns), Some(client_edns)) = (edns.as_mut(), request.edns.as_ref()) {
-        edns.set_max_payload(client_edns.max_payload());
+    // Build the reply OPT from the client's request only. Upstream options
+    // (cookies, ECS, EDE, NSID, ...) are scoped to the upstream hop and must
+    // never be replayed to a client; max payload and the DO bit stay the
+    // client's.
+    let mut edns = request.edns.clone();
+    if let Some(edns) = edns.as_mut() {
+        edns.options_mut().options.clear();
     }
 
     let response = MessageResponseBuilder::new(&request.queries, edns.as_ref()).build(

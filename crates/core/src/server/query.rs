@@ -3,6 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hickory_server::proto::op::Edns;
 use hickory_server::proto::rr::{DNSClass, RecordType};
 use hickory_server::server::Request;
 
@@ -10,14 +11,14 @@ use crate::cache::Key;
 
 /// What the query log records about a decision.
 #[derive(Debug, Default)]
-pub(super) struct LogFields {
-    pub(super) blocked: bool,
-    pub(super) category: Option<String>,
-    pub(super) reason: Option<String>,
+pub(crate) struct LogFields {
+    pub(crate) blocked: bool,
+    pub(crate) category: Option<String>,
+    pub(crate) reason: Option<String>,
 }
 
 impl LogFields {
-    pub(super) fn blocked(reason: String, category: Option<String>) -> Self {
+    pub(crate) fn blocked(reason: String, category: Option<String>) -> Self {
         Self {
             blocked: true,
             category,
@@ -25,7 +26,7 @@ impl LogFields {
         }
     }
 
-    pub(super) fn rewritten(reason: &'static str) -> Self {
+    pub(crate) fn rewritten(reason: &'static str) -> Self {
         Self {
             blocked: false,
             category: None,
@@ -67,9 +68,45 @@ pub(super) fn query_meta(request: &Request) -> Option<QueryMeta> {
         u16::from(qtype),
         dnssec_ok,
         request.metadata.checking_disabled,
+        request.metadata.recursion_desired,
+        &edns_options(request.edns.as_ref()),
     );
 
     Some(QueryMeta { name, qtype, key })
+}
+
+/// Cache-key material for the client's EDNS options: option code plus data,
+/// sorted so equivalent requests hash identically. Covers cookies, ECS, NSID
+/// requests (empty payload) and any unknown option.
+fn edns_options(edns: Option<&Edns>) -> Vec<(u16, Vec<u8>)> {
+    let Some(edns) = edns else {
+        return Vec::new();
+    };
+    let mut options: Vec<(u16, Vec<u8>)> = edns
+        .options()
+        .options
+        .iter()
+        .map(|(code, option)| {
+            let data = Vec::try_from(option).unwrap_or_else(|_| format!("{option:?}").into_bytes());
+            (u16::from(*code), data)
+        })
+        .collect();
+    options.sort();
+    options
+}
+
+/// Fallback query-log identity for requests rejected before `query_meta` can
+/// build a cache key (malformed, multi-question or non-IN queries).
+pub(super) fn log_identity(request: &Request) -> Option<(String, u16)> {
+    let query = request.queries.queries().first()?;
+    Some((
+        query
+            .name()
+            .to_string()
+            .trim_end_matches('.')
+            .to_ascii_lowercase(),
+        u16::from(query.query_type()),
+    ))
 }
 
 pub(super) fn unix_now() -> i64 {

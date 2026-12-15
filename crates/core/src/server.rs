@@ -24,7 +24,7 @@ use crate::wg_bridge::SharedForwarder;
 
 mod forward;
 mod handler;
-mod query;
+pub(crate) mod query;
 
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
 /// signal handling so the same entry point serves both the binary and tests.
@@ -163,7 +163,7 @@ fn upstream_http_client(ca: Option<&Path>) -> Result<reqwest::Client> {
 }
 
 pub(crate) struct Forwarder {
-    dns: SharedDns,
+    pub(crate) dns: SharedDns,
     dot: DotClient,
     http: reqwest::Client,
     filter: Filter,

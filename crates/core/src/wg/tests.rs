@@ -19,11 +19,6 @@ fn public_key(private: [u8; 32]) -> [u8; 32] {
     PublicKey::from(&StaticSecret::from(private)).to_bytes()
 }
 
-async fn free_loopback_addr() -> SocketAddr {
-    let probe = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    probe.local_addr().unwrap()
-}
-
 struct FakeResolver {
     calls: Mutex<Vec<(Vec<u8>, Ipv4Addr)>>,
 }
@@ -67,10 +62,10 @@ struct TestServer {
 }
 
 async fn start_server(peer_public: [u8; 32]) -> TestServer {
-    let addr = free_loopback_addr().await;
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let addr = socket.local_addr().unwrap();
     let handler = FakeResolver::new();
     let config = WgConfig {
-        listen: addr,
         dns_ip: DNS_IP,
         private_key: SERVER_KEY,
     };
@@ -81,7 +76,7 @@ async fn start_server(peer_public: [u8; 32]) -> TestServer {
     }]);
     let (shutdown, rx) = oneshot::channel::<()>();
     let resolver: Arc<dyn DnsResolver> = handler.clone();
-    let task = tokio::spawn(serve(resolver, config, peers_rx, async move {
+    let task = tokio::spawn(serve(socket, resolver, config, peers_rx, async move {
         let _ = rx.await;
     }));
     TestServer {
@@ -153,17 +148,28 @@ async fn handshake(client: &mut UdpSocket, tun: &mut Tunn, server: SocketAddr) {
 }
 
 fn dns_query_packet(id: u16) -> Vec<u8> {
+    dns_query_packet_named(id, "example.test.")
+}
+
+fn dns_query_packet_named(id: u16, name: &str) -> Vec<u8> {
     let mut message = Message::new(id, MessageType::Query, OpCode::Query);
-    message.add_query(Query::query(
-        Name::from_ascii("example.test.").unwrap(),
-        RecordType::A,
-    ));
+    message.add_query(Query::query(Name::from_ascii(name).unwrap(), RecordType::A));
     let query = message.to_vec().unwrap();
     let builder =
         PacketBuilder::ipv4(CLIENT_TUNNEL_IP.octets(), DNS_IP.octets(), 64).udp(53_000, 53);
     let mut packet = Vec::with_capacity(builder.size(query.len()));
     builder.write(&mut packet, &query).unwrap();
     packet
+}
+
+async fn send_inner(client: &UdpSocket, tun: &mut Tunn, server: SocketAddr, inner: &[u8]) {
+    let mut out = vec![0u8; 2048];
+    match tun.encapsulate(inner, &mut out) {
+        TunnResult::WriteToNetwork(packet) => {
+            client.send_to(packet, server).await.unwrap();
+        }
+        other => panic!("unexpected encapsulate result: {other:?}"),
+    }
 }
 
 fn ipv4_udp_packet(
@@ -390,6 +396,8 @@ async fn unknown_peer_is_ignored() {
 
     server.stop().await;
 }
+
+mod slow;
 
 #[test]
 fn parse_key_accepts_base64_and_hex_and_rejects_junk() {
