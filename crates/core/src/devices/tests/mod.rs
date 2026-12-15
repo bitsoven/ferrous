@@ -341,5 +341,12 @@ async fn manager_tolerates_missing_lease_and_query_log() {
     let missing = temp_path("missing");
     let devices = Devices::new(store, vec![missing.clone()], Some(missing));
     let views = devices.list().await.expect("list");
-    assert!(views.is_empty());
+    // Linux hosts have a real kernel neighbor table, so only neighbor-sourced
+    // entries may exist; the missing lease/query-log paths must add nothing.
+    assert!(
+        views
+            .iter()
+            .all(|view| view.sources == vec!["neighbor".to_string()]),
+        "missing lease/query-log paths contributed devices: {views:?}"
+    );
 }
