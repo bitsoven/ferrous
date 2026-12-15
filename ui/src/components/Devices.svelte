@@ -323,7 +323,7 @@
         </div>
       {:else}
         <div class="table-wrap" aria-busy={loading}>
-          <table class="wide" style="min-width: 960px">
+          <table class="wide" style="min-width: 880px">
             <thead>
               <tr>
                 <th>Device</th>
