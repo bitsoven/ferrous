@@ -14,6 +14,7 @@
   import Filters from './components/Filters.svelte';
   import Dns from './components/Dns.svelte';
   import Dhcp from './components/Dhcp.svelte';
+  import Encryption from './components/Encryption.svelte';
   import WireGuard from './components/WireGuard.svelte';
   import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
@@ -262,6 +263,8 @@
             <Filters />
           {:else if tab === 'dns'}
             <Dns />
+          {:else if tab === 'encryption'}
+            <Encryption />
           {:else if tab === 'dhcp'}
             <Dhcp />
           {:else if tab === 'wireguard'}

@@ -50,6 +50,13 @@ export const SECTIONS = [
     subtitle: 'Upstreams, cache, rewrites, Safe Search and DNS access controls.',
   },
   {
+    id: 'encryption',
+    label: 'Encryption',
+    title: 'Encryption',
+    icon: 'lock',
+    subtitle: 'Encrypted DNS listeners (DoT and DoH) and the TLS certificate they serve.',
+  },
+  {
     id: 'dhcp',
     label: 'DHCP',
     title: 'DHCP server',

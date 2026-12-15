@@ -24,10 +24,10 @@ use crate::wg_manager::WireguardManager;
 
 /// Idle TCP connections are dropped after this long, per hickory's listener
 /// contract. Without it a half-open client holds a task forever.
-const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Per-connection write buffer for TCP answers.
-const RESPONSE_BUFFER_SIZE: usize = 4096;
+pub(crate) const RESPONSE_BUFFER_SIZE: usize = 4096;
 
 pub(crate) async fn register_listeners(
     server: &mut Server<SharedForwarder>,
@@ -40,33 +40,6 @@ pub(crate) async fn register_listeners(
         info!(%addr, "listening for DNS");
     }
 
-    if config.tls_listen.is_none() && config.doh_listen.is_none() {
-        return Ok(());
-    }
-    let (Some(cert), Some(key)) = (config.tls_cert.as_deref(), config.tls_key.as_deref()) else {
-        return Err(Error::Config(
-            "tls listeners require tls_cert and tls_key".into(),
-        ));
-    };
-    let resolver = crate::tls::load_resolver(cert, key)?;
-
-    if let Some(addr) = config.tls_listen {
-        let listener = bind_tcp(addr).await?;
-        server.register_tls_listener(listener, TCP_REQUEST_TIMEOUT, Arc::clone(&resolver))?;
-        info!(%addr, "listening for DNS-over-TLS");
-    }
-
-    if let Some(addr) = config.doh_listen {
-        let listener = bind_tcp(addr).await?;
-        server.register_https_listener(
-            listener,
-            TCP_REQUEST_TIMEOUT,
-            resolver,
-            None,
-            config.doh_path.clone(),
-        )?;
-        info!(%addr, path = %config.doh_path, "listening for DNS-over-HTTPS");
-    }
     Ok(())
 }
 
@@ -155,7 +128,7 @@ async fn bind(addr: SocketAddr) -> Result<(tokio::net::UdpSocket, tokio::net::Tc
         .map_err(|source| Error::Bind { addr, source })
 }
 
-async fn bind_tcp(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
+pub(crate) async fn bind_tcp(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
     tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|source| Error::Bind { addr, source })
@@ -188,6 +161,7 @@ pub(crate) struct ApiDeps {
     pub dhcp: Arc<DhcpManager>,
     pub dns: SharedDns,
     pub querylog_retention: Arc<AtomicU32>,
+    pub encryption: Arc<crate::encryption::EncryptionManager>,
 }
 
 /// Starts the REST API and UI server when `api_listen` is configured.
@@ -201,6 +175,7 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
         dhcp,
         dns,
         querylog_retention,
+        encryption,
     } = deps;
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -246,6 +221,7 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
             devices,
             dns,
             querylog_retention,
+            encryption,
         },
     )?);
     let api_config = ferrous_api::ApiConfig {

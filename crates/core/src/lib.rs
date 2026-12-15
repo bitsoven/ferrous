@@ -13,6 +13,7 @@ pub mod config;
 mod devices;
 mod dhcp;
 mod dns_settings;
+mod encryption;
 mod endpoint;
 pub mod error;
 mod filter;

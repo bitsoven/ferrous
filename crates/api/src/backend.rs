@@ -1,15 +1,16 @@
 use async_trait::async_trait;
 
 use crate::{
-    ApiError, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
-    DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
-    DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianPatch, GuardianView, ListPatch,
-    ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
-    PauseRequest, PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
-    RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ApiError, BlockingUpdate, BlockingView, CertificateUpload, ClientPatch, ClientServicesUpdate,
+    ClientView, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
+    DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionUpdate, EncryptionView,
+    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewRewrite,
+    NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest, PresetView, QueryLogPage,
+    QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
+    RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceView, ServicesUpdate,
+    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView,
+    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -121,4 +122,15 @@ pub trait Backend: Send + Sync + 'static {
         input: DhcpStaticLeaseInput,
     ) -> Result<DhcpStaticLeaseView, ApiError>;
     async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError>;
+    async fn encryption(&self) -> Result<EncryptionView, ApiError>;
+    async fn update_encryption(&self, update: EncryptionUpdate)
+    -> Result<EncryptionView, ApiError>;
+    async fn upload_certificate(
+        &self,
+        upload: CertificateUpload,
+    ) -> Result<EncryptionView, ApiError>;
+    async fn generate_self_signed(
+        &self,
+        request: SelfSignedRequest,
+    ) -> Result<EncryptionView, ApiError>;
 }

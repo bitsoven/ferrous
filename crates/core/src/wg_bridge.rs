@@ -18,6 +18,7 @@ use crate::server::Forwarder;
 
 /// `RequestHandler` adapter so the same forwarding logic can be shared by the
 /// hickory listeners and the WireGuard DNS endpoint.
+#[derive(Clone)]
 pub(crate) struct SharedForwarder(pub(crate) Arc<Forwarder>);
 
 #[async_trait]

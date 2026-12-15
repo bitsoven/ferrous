@@ -20,6 +20,7 @@ hickory-proto.workspace = true
 hickory-server.workspace = true
 ipnet.workspace = true
 lru.workspace = true
+rcgen.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
@@ -41,7 +42,6 @@ netlink-sys = "0.9"
 
 [dev-dependencies]
 criterion.workspace = true
-rcgen.workspace = true
 
 [[bench]]
 name = "forward"

@@ -3,6 +3,7 @@ use async_trait::async_trait;
 mod devices;
 mod dhcp;
 mod dns;
+mod encryption;
 mod fixtures;
 mod guardian;
 mod query;
@@ -18,15 +19,16 @@ pub(crate) use state::FakeBackend;
 use state::{alloc_id, validate_ip};
 
 use crate::{
-    ApiError, Backend, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
-    DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
-    DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianPatch, GuardianView, ListPatch,
-    ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
-    PauseRequest, PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
-    RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ApiError, Backend, BlockingUpdate, BlockingView, CertificateUpload, ClientPatch,
+    ClientServicesUpdate, ClientView, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
+    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionUpdate,
+    EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota,
+    NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest, PresetView, QueryLogPage,
+    QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
+    RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceView, ServicesUpdate,
+    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView,
+    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 #[async_trait]
@@ -382,5 +384,26 @@ impl Backend for FakeBackend {
     }
     async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError> {
         dhcp::delete_static(self, id)
+    }
+    async fn encryption(&self) -> Result<EncryptionView, ApiError> {
+        encryption::get(self)
+    }
+    async fn update_encryption(
+        &self,
+        update: EncryptionUpdate,
+    ) -> Result<EncryptionView, ApiError> {
+        encryption::update(self, update)
+    }
+    async fn upload_certificate(
+        &self,
+        upload: CertificateUpload,
+    ) -> Result<EncryptionView, ApiError> {
+        encryption::upload(self, upload)
+    }
+    async fn generate_self_signed(
+        &self,
+        request: SelfSignedRequest,
+    ) -> Result<EncryptionView, ApiError> {
+        encryption::self_signed(self, request)
     }
 }
