@@ -1,11 +1,6 @@
 //! `ferrous-api` backend: the REST/UI facade over the store, filter, Guardian,
 //! cache and query log.
 
-use std::net::IpAddr;
-use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
 use async_trait::async_trait;
 use ferrous_api::{
     ApiError, Backend, BackupDocument, CertificateUpload, ClientPatch, ClientView, DhcpLeaseView,
@@ -15,95 +10,28 @@ use ferrous_api::{
     SafetyUpdate, SafetyView, SelfSignedRequest, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
-use crate::cache::Cache;
-use crate::devices::Devices;
-use crate::dhcp::DhcpManager;
-use crate::dns_settings::SharedDns;
-use crate::error::Error;
-use crate::filter::Filter;
-use crate::guardian::{Guardian, unix_now};
-use crate::lists;
-use crate::logquery::LogReader;
-use crate::source;
-use crate::state::Store;
-use crate::wg_manager::WireguardManager;
-use views::{api, client_view, list_view};
+use views::api;
 
 mod auth;
 mod backup;
+mod clients;
 mod devices;
 mod dhcp;
 pub(crate) mod dns;
 pub(crate) mod encryption;
 mod guardian;
+mod lists;
 mod querylog;
 mod rules;
 mod safety;
 mod services;
+mod status;
 mod update;
 mod views;
 mod wireguard;
+mod wiring;
 
-const DEFAULT_INTERVAL_HOURS: u64 = 24;
-const DEFAULT_LIST_CATEGORY: &str = "ads";
-const DEFAULT_LIST_ACTION: &str = "block";
-
-pub(crate) struct ApiBackend {
-    pub(super) store: Arc<Store>,
-    pub(super) filter: Filter,
-    pub(super) cache: Arc<Mutex<Cache>>,
-    pub(super) log: Option<LogReader>,
-    pub(super) http: reqwest::Client,
-    pub(super) guardian: Arc<Guardian>,
-    pub(super) alert_categories: Vec<String>,
-    pub(super) alert_webhook_configured: bool,
-    pub(super) wireguard: Arc<WireguardManager>,
-    pub(super) dhcp: Arc<DhcpManager>,
-    pub(super) devices: Arc<Devices>,
-    pub(super) dns: SharedDns,
-    pub(super) encryption: Arc<crate::encryption::EncryptionManager>,
-    pub(super) started: Instant,
-    pub(super) querylog_retention: Arc<AtomicU32>,
-}
-
-/// Everything the API backend needs, bundled to keep `new` readable.
-pub(crate) struct ApiBackendDeps {
-    pub store: Arc<Store>,
-    pub filter: Filter,
-    pub cache: Arc<Mutex<Cache>>,
-    pub log_path: Option<std::path::PathBuf>,
-    pub guardian: Arc<Guardian>,
-    pub alert_categories: Vec<String>,
-    pub alert_webhook_configured: bool,
-    pub wireguard: Arc<WireguardManager>,
-    pub dhcp: Arc<DhcpManager>,
-    pub devices: Arc<Devices>,
-    pub dns: SharedDns,
-    pub querylog_retention: Arc<AtomicU32>,
-    pub encryption: Arc<crate::encryption::EncryptionManager>,
-}
-
-impl ApiBackend {
-    pub(crate) fn new(deps: ApiBackendDeps) -> Result<Self, Error> {
-        Ok(Self {
-            store: deps.store,
-            filter: deps.filter,
-            cache: deps.cache,
-            log: deps.log_path.as_deref().map(LogReader::new),
-            http: source::http_client()?,
-            guardian: deps.guardian,
-            alert_categories: deps.alert_categories,
-            alert_webhook_configured: deps.alert_webhook_configured,
-            wireguard: deps.wireguard,
-            dhcp: deps.dhcp,
-            devices: deps.devices,
-            dns: deps.dns,
-            encryption: deps.encryption,
-            started: Instant::now(),
-            querylog_retention: deps.querylog_retention,
-        })
-    }
-}
+pub(crate) use wiring::{ApiBackend, ApiBackendDeps};
 
 #[async_trait]
 impl Backend for ApiBackend {
@@ -116,27 +44,7 @@ impl Backend for ApiBackend {
     }
 
     async fn status(&self) -> Result<StatusView, ApiError> {
-        let (stats, entries, capacity) = {
-            let cache = self
-                .cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (cache.stats(), cache.len(), cache.capacity())
-        };
-        let (queries_total, queries_blocked) = self.log_totals()?;
-
-        Ok(StatusView {
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            uptime_secs: self.started.elapsed().as_secs(),
-            queries_total,
-            queries_blocked,
-            cache_entries: entries,
-            cache_capacity: capacity,
-            cache_hits: stats.hits,
-            cache_misses: stats.misses,
-            list_count: self.store.lists().map_err(api)?.len(),
-            client_count: self.store.count_clients().map_err(api)?,
-        })
+        self.status_api().await
     }
 
     async fn dns_settings(&self) -> Result<DnsSettingsView, ApiError> {
@@ -186,170 +94,39 @@ impl Backend for ApiBackend {
     }
 
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {
-        Ok(self
-            .store
-            .lists()
-            .map_err(api)?
-            .iter()
-            .map(list_view)
-            .collect())
+        self.lists_api().await
     }
 
     async fn add_list(&self, new: NewList) -> Result<ListView, ApiError> {
-        let url = new.url.trim();
-        if url.is_empty() {
-            return Err(ApiError::Invalid("url must not be empty".into()));
-        }
-        let format = new.format.unwrap_or_else(|| "auto".to_string());
-        ferrous_blocklist::Format::parse_name(&format)
-            .map_err(|err| ApiError::Invalid(err.to_string()))?;
-        let interval = new.interval_hours.unwrap_or(DEFAULT_INTERVAL_HOURS);
-        if interval == 0 {
-            return Err(ApiError::Invalid("intervalHours must be at least 1".into()));
-        }
-        let category = new.category.unwrap_or_else(|| DEFAULT_LIST_CATEGORY.into());
-        let action = new.action.unwrap_or_else(|| DEFAULT_LIST_ACTION.into());
-
-        let row = self
-            .store
-            .insert_list(url, &format, interval, &category, &action)
-            .map_err(api)?;
-        // A failed first fetch is recorded on the row, not turned into a create
-        // failure: the subscription exists and the UI shows the error.
-        let _ = lists::install_list(&self.http, &self.store, &self.filter, row.id).await;
-        self.fresh_list(row.id).await
+        self.add_list_api(new).await
     }
 
     async fn patch_list(&self, id: i64, patch: ListPatch) -> Result<ListView, ApiError> {
-        let row = self
-            .store
-            .list(id)
-            .map_err(api)?
-            .ok_or(ApiError::NotFound)?;
-
-        if let Some(interval) = patch.interval_hours {
-            if interval == 0 {
-                return Err(ApiError::Invalid("intervalHours must be at least 1".into()));
-            }
-            self.store.set_list_interval(id, interval).map_err(api)?;
-        }
-        let mut metadata_changed = false;
-        if let Some(category) = &patch.category {
-            self.store.set_list_category(id, category).map_err(api)?;
-            metadata_changed = true;
-        }
-        if let Some(action) = &patch.action {
-            self.store.set_list_action(id, action).map_err(api)?;
-            metadata_changed = true;
-        }
-        if metadata_changed {
-            lists::update_metadata(&self.store, &self.filter, id).map_err(api)?;
-        }
-        if let Some(enabled) = patch.enabled
-            && enabled != row.enabled
-        {
-            self.store.set_list_enabled(id, enabled).map_err(api)?;
-            if enabled {
-                let _ = lists::install_list(&self.http, &self.store, &self.filter, id).await;
-            } else {
-                lists::uninstall_list(&self.store, &self.filter, id);
-            }
-        }
-        self.fresh_list(id).await
+        self.patch_list_api(id, patch).await
     }
 
     async fn delete_list(&self, id: i64) -> Result<(), ApiError> {
-        self.store.delete_list(id).map_err(api)?;
-        lists::uninstall_list(&self.store, &self.filter, id);
-        // Deleting the list cascades client assignments.
-        lists::sync_clients(&self.store, &self.filter).map_err(api)?;
-        Ok(())
+        self.delete_list_api(id).await
     }
 
     async fn refresh_list(&self, id: i64) -> Result<ListView, ApiError> {
-        lists::refresh_list(&self.http, &self.store, &self.filter, id)
-            .await
-            .map_err(api)?;
-        self.fresh_list(id).await
+        self.refresh_list_api(id).await
     }
 
     async fn clients(&self) -> Result<Vec<ClientView>, ApiError> {
-        let quotas = self.store.quotas().map_err(api)?;
-        let now = unix_now();
-        Ok(self
-            .store
-            .clients()
-            .map_err(api)?
-            .iter()
-            .map(|client| client_view(client, &quotas, now))
-            .collect())
+        self.clients_api().await
     }
 
     async fn add_client(&self, new: NewClient) -> Result<ClientView, ApiError> {
-        let name = new.name.trim();
-        if name.is_empty() {
-            return Err(ApiError::Invalid("name must not be empty".into()));
-        }
-        let ip: IpAddr = new
-            .ip
-            .trim()
-            .parse()
-            .map_err(|_| ApiError::Invalid(format!("invalid IP address `{}`", new.ip)))?;
-
-        let row = self
-            .store
-            .insert_client(name, ip, &new.list_ids)
-            .map_err(api)?;
-        lists::sync_clients(&self.store, &self.filter).map_err(api)?;
-        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
-        self.guardian.reload().map_err(api)?;
-        Ok(client_view(&row, &[], unix_now()))
+        self.add_client_api(new).await
     }
 
     async fn patch_client(&self, id: i64, patch: ClientPatch) -> Result<ClientView, ApiError> {
-        let row = self
-            .store
-            .client(id)
-            .map_err(api)?
-            .ok_or(ApiError::NotFound)?;
-
-        if let Some(name) = &patch.name {
-            let name = name.trim();
-            if name.is_empty() {
-                return Err(ApiError::Invalid("name must not be empty".into()));
-            }
-            self.store.set_client_name(id, name).map_err(api)?;
-        }
-        if let Some(enabled) = patch.enabled
-            && enabled != row.enabled
-        {
-            self.store.set_client_enabled(id, enabled).map_err(api)?;
-        }
-        if let Some(paused) = patch.paused {
-            self.store.set_client_paused(id, paused).map_err(api)?;
-        }
-        if let Some(list_ids) = &patch.list_ids {
-            self.store.set_client_lists(id, list_ids).map_err(api)?;
-        }
-        lists::sync_clients(&self.store, &self.filter).map_err(api)?;
-        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
-        self.guardian.reload().map_err(api)?;
-
-        let updated = self
-            .store
-            .client(id)
-            .map_err(api)?
-            .ok_or(ApiError::NotFound)?;
-        let quotas = self.store.quotas().map_err(api)?;
-        Ok(client_view(&updated, &quotas, unix_now()))
+        self.patch_client_api(id, patch).await
     }
 
     async fn delete_client(&self, id: i64) -> Result<(), ApiError> {
-        self.store.delete_client(id).map_err(api)?;
-        lists::sync_clients(&self.store, &self.filter).map_err(api)?;
-        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
-        self.guardian.reload().map_err(api)?;
-        Ok(())
+        self.delete_client_api(id).await
     }
 
     async fn query_log(&self, query: QueryLogQuery) -> Result<ferrous_api::QueryLogPage, ApiError> {
@@ -620,23 +397,4 @@ impl Backend for ApiBackend {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn error_mapping_is_explicit() {
-        assert!(matches!(api(Error::NotFound), ApiError::NotFound));
-        assert!(matches!(
-            api(Error::Conflict("dup".into())),
-            ApiError::Conflict(_)
-        ));
-        assert!(matches!(
-            api(Error::Config("bad".into())),
-            ApiError::Invalid(_)
-        ));
-        assert!(matches!(
-            api(Error::State("db".into())),
-            ApiError::Unavailable(_)
-        ));
-    }
-}
+mod tests;
