@@ -232,6 +232,18 @@ warnings instead of being dropped silently.
   `... | sudo sh -s -- --version v0.1.0`), or download both the tarball and
   `install.sh` from [releases](https://github.com/bitsoven/ferrous/releases),
   which is the option to prefer for anything long-lived.
+- **Updating**: the installer also installs `ferrous-update`, which asks GitHub
+  for the latest release and, if it is newer than the installed binary,
+  downloads that release, verifies `SHA256SUMS`, replaces the binary and UI and
+  restarts the service (config and state are untouched).
+
+  ```sh
+  ferrous-update --check     # installed vs latest, changes nothing
+  sudo ferrous-update        # update when a newer release exists
+  ```
+
+  On an install that predates `ferrous-update`, run the updater directly:
+  `curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh`.
 - **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
   and data, and note that port 53 may be taken by `systemd-resolved`.
 - **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,

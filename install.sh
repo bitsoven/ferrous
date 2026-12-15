@@ -160,7 +160,9 @@ echo "==> downloading $name"
 curl -fsSL "$url" -o "$tmp/$name" || die "download failed: $url"
 curl -fsSL "${RELEASES}/${VERSION}/SHA256SUMS" -o "$tmp/SHA256SUMS" ||
   die "could not download SHA256SUMS"
-(cd "$tmp" && grep " ${name}\$" SHA256SUMS | sha256sum -c - >/dev/null) ||
+# Match the exact filename: an empty pipe would make `sha256sum -c -` succeed.
+(cd "$tmp" && awk -v n="$name" '$2 == n' SHA256SUMS > verify.sum &&
+  [ -s verify.sum ] && sha256sum -c verify.sum >/dev/null) ||
   die "checksum verification failed for $name"
 
 mkdir -p "$tmp/unpacked"
@@ -197,6 +199,10 @@ mkdir -p "$bin_dir" "$ui_dir" "$config_dir" "$state_dir"
 cp "$tmp/unpacked/ferrous" "$bin_dir/ferrous"
 chmod 0755 "$bin_dir/ferrous"
 cp -R "$tmp/unpacked/ui/." "$ui_dir/"
+if [ -f "$tmp/unpacked/update.sh" ]; then
+  cp "$tmp/unpacked/update.sh" "$bin_dir/ferrous-update"
+  chmod 0755 "$bin_dir/ferrous-update"
+fi
 
 if id ferrous >/dev/null 2>&1; then
   chown -R ferrous:ferrous "$state_dir" 2>/dev/null || true
@@ -280,6 +286,11 @@ if [ "$service" = 1 ] && id ferrous >/dev/null 2>&1; then
 else
   add_user_cmd="$bin_dir/ferrous users add --state-db ${state_dir}/state.db --username admin"
 fi
+if [ "$bin_dir" = "/usr/local/bin" ]; then
+  update_cmd="sudo ferrous-update"
+else
+  update_cmd="$bin_dir/ferrous-update"
+fi
 
 cat <<EOF
 
@@ -293,5 +304,8 @@ Next steps:
        - LAN: change api_listen to "0.0.0.0:5301" in $config_file and restart
          (login is required; keep the file root:ferrous 0640 or add an api_token)
   3. Point your devices/router at this host on port 53.
+  4. Update later (binary + UI, checks GitHub first):
+       $bin_dir/ferrous-update --check    # report installed vs latest
+       $update_cmd
 
 EOF

@@ -24,6 +24,32 @@ and starts the unit. Options (`--version`, `--prefix`, `--no-service`,
 after `sh -s --`. The starter config is only written when none exists, and
 `api_listen` stays loopback until you change it.
 
+## Updating
+
+`update.sh` is installed as `ferrous-update` next to the binary. It asks the
+GitHub API for the latest release, compares it with the installed binary's
+version, and only then downloads the matching tarball, verifies `SHA256SUMS`,
+replaces `ferrous` and the admin UI, refreshes itself, and restarts the systemd
+unit. The config and state databases are never touched.
+
+```sh
+ferrous-update --check          # report installed vs latest, change nothing (no sudo)
+sudo ferrous-update             # install the latest release if it is newer
+sudo ferrous-update --dry-run   # print what would be downloaded/installed
+sudo ferrous-update --version v0.2.0
+```
+
+It can also run without a prior install (or on an old install that predates
+`ferrous-update`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh
+```
+
+`--prefix DIR` targets a user install; `--version` compares against a specific
+tag instead of `releases/latest`. Downgrades are refused: an installed version
+newer than the target just reports "nothing to do".
+
 ## systemd (normal install)
 
 The unit is `packaging/ferrous.service`. It runs as the unprivileged `ferrous`
@@ -175,8 +201,8 @@ Notes:
 
 ```sh
 scripts/release.sh --dry-run              # print plan, report missing prerequisites, exit 0
-scripts/release.sh                        # build all three targets
-scripts/release.sh --version 0.2.0        # override version (default: workspace Cargo.toml version)
+scripts/release.sh                        # build all four targets
+scripts/release.sh --version 0.3.0        # override version (default: workspace Cargo.toml version)
 ```
 
 The script prefers `cross` when it is on `PATH` (Docker-based, needs a running
@@ -190,8 +216,8 @@ stripped with a target `*-strip` tool, `llvm-strip`, or Linux `strip` when one
 is available (a warning is printed otherwise).
 
 Output: `dist/ferrous-<version>-<target>.tar.gz` (contains `ferrous` at the
-archive root, the prebuilt admin UI in `ui/`, and `ferrous.service`) and
-`dist/SHA256SUMS`.
+archive root, the prebuilt admin UI in `ui/`, `ferrous.service` and
+`update.sh`) and `dist/SHA256SUMS`.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`: a matrix job builds
 each target with `houseabsolute/actions-rust-cross@v1.0.8`, strips it,

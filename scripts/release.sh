@@ -272,6 +272,7 @@ for target in "${TARGETS[@]}"; do
   chmod 0755 "$stage/$target/ferrous"
   cp -R "$ROOT/ui/dist/." "$stage/$target/ui/"
   cp "$ROOT/packaging/ferrous.service" "$stage/$target/ferrous.service"
+  cp "$ROOT/update.sh" "$stage/$target/update.sh"
 done
 
 # Package only after every target built, so a failure never yields a partial dist.
@@ -281,7 +282,7 @@ sums="$stage/SHA256SUMS"
 : > "$sums"
 for target in "${TARGETS[@]}"; do
   name="ferrous-${version}-${target}.tar.gz"
-  COPYFILE_DISABLE=1 tar -C "$stage/$target" -czf "$dist/$name" ferrous ui ferrous.service
+  COPYFILE_DISABLE=1 tar -C "$stage/$target" -czf "$dist/$name" ferrous ui ferrous.service update.sh
   printf '%s  %s\n' "$(sha256_of "$dist/$name")" "$name" >> "$sums"
 done
 cp "$sums" "$dist/SHA256SUMS"

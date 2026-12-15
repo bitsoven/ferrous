@@ -80,7 +80,8 @@ jobs:
           chmod 0755 stage/ferrous
           cp -R ui/dist/. stage/ui/
           cp packaging/ferrous.service stage/ferrous.service
-          COPYFILE_DISABLE=1 tar -C stage -czf "dist/${name}" ferrous ui ferrous.service
+          cp update.sh stage/update.sh
+          COPYFILE_DISABLE=1 tar -C stage -czf "dist/${name}" ferrous ui ferrous.service update.sh
           rm -rf stage
           (cd dist && sha256sum "${name}" > "${name}.sha256")
           cat "dist/${name}.sha256"
