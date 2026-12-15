@@ -82,7 +82,12 @@ truncation.
   per-client list assignment, query-log pages, stats. Bearer-token auth
   (mandatory when bound off loopback), JSON errors, exact-path UI serving.
 - Svelte 5 SPA (`ui/`): dashboard, lists, clients, devices, blocked services,
-  WireGuard, Guardian, query log, stats; served from `ui/dist` by the API at `/`.
+  filters (presets, custom rules, allowlist, blocking mode), DNS settings
+  (upstreams, cache, access, rewrites, Safe Search), DHCP, WireGuard, Guardian,
+  query log, stats; served from `ui/dist` by the API at `/`. Dashboard shows top
+  queried/blocked domains and top clients; query log has search, retention and
+  client anonymization settings; household and per-client pauses support quick
+  or custom timers (15m–4h or 1–10080 minutes) with automatic expiry.
 - persistent SQLite state for lists and clients; config list settings seed an
   empty database, after which the API is authoritative. Per-client assignment is
   enforced at query time and changes apply immediately.
@@ -403,8 +408,12 @@ warnings instead of being dropped silently.
 
 ## Deliberately absent
 
-Upstream DoQ, DHCPv6, and WireGuard full-tunnel (exit-node) mode. They are left
-out deliberately (RULES §6).
+Upstream DoQ, DHCPv6, DNSSEC validation, built-in ACME/Let's Encrypt
+certificate issuance, WireGuard full-tunnel (exit-node) mode, and
+multi-identifier client rules (clients are keyed by a single IP; MAC/CIDR
+identifiers are not implemented). The DoT/DoH listener and certificate paths
+still come from the TOML config rather than the admin UI. Each is left out
+rather than stubbed (RULES §6).
 
 ## License
 
