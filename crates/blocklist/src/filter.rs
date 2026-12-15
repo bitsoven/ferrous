@@ -6,6 +6,8 @@ use crate::format::{Entry, Format, Parsed, parse};
 use crate::lines::normalize;
 use crate::trie::DomainTrie;
 
+pub(crate) mod snapshot;
+
 /// Cap on the compiled size of a single rule regex. The `regex` crate is
 /// linear-time, so this only bounds memory against a hostile pattern.
 const REGEX_SIZE_LIMIT: usize = 1 << 20;
@@ -34,19 +36,36 @@ pub struct LoadReport {
     pub bad_regex: usize,
 }
 
+/// A compiled regex plus the source needed to rebuild it from a snapshot.
+#[derive(Debug)]
+struct Pattern {
+    source: String,
+    regex: Regex,
+}
+
 /// The compiled blocklist and allowlist.
 #[derive(Debug, Default)]
 pub struct Engine {
     block: DomainTrie,
     allow: DomainTrie,
-    block_patterns: Vec<Regex>,
-    allow_patterns: Vec<Regex>,
+    block_patterns: Vec<Pattern>,
+    allow_patterns: Vec<Pattern>,
     bad_regex: usize,
 }
 
 impl Engine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Serializes this compiled engine into a versioned binary snapshot.
+    pub fn snapshot(&self) -> Vec<u8> {
+        snapshot::encode(self)
+    }
+
+    /// Restores an engine from bytes produced by [`Engine::snapshot`].
+    pub fn from_snapshot(bytes: &[u8]) -> crate::error::Result<Engine> {
+        snapshot::decode(bytes)
     }
 
     /// Parses `input` and adds its rules.
@@ -127,8 +146,10 @@ impl Engine {
         self.bad_regex
     }
 
-    fn matches(&self, patterns: &[Regex], domain: &str) -> bool {
-        patterns.iter().any(|pattern| pattern.is_match(domain))
+    fn matches(&self, patterns: &[Pattern], domain: &str) -> bool {
+        patterns
+            .iter()
+            .any(|pattern| pattern.regex.is_match(domain))
     }
 
     fn add_entry(&mut self, entry: Entry, allow: bool, report: &mut LoadReport) {
@@ -163,7 +184,10 @@ impl Engine {
         } else {
             &mut self.block_patterns
         };
-        patterns.push(compiled);
+        patterns.push(Pattern {
+            source: source.to_string(),
+            regex: compiled,
+        });
         bump(report, allow);
     }
 }

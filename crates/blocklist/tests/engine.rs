@@ -1,6 +1,6 @@
 //! Engine classification tests (trie + regex + allowlist interactions).
 
-use ferrous_blocklist::{Engine, Format, Verdict};
+use ferrous_blocklist::{Engine, Error, Format, Verdict};
 
 fn engine_from(text: &str) -> Engine {
     let mut engine = Engine::new();
@@ -104,4 +104,294 @@ fn duplicates_are_counted_not_double_stored() {
     assert_eq!(report.blocked, 1);
     assert_eq!(report.duplicates, 1);
     assert_eq!(engine.blocked_count(), 1);
+}
+
+#[test]
+fn snapshot_round_trip_preserves_matching_and_counts() {
+    let mut engine = Engine::new();
+    engine.load(
+        Format::Hosts,
+        "0.0.0.0 hosts.example.com\n0.0.0.0 dup.example.com\n127.0.0.1 localhost\n",
+    );
+    let plain = engine.load(
+        Format::PlainDomains,
+        "# plain\nplain.example.com\nDUP.example.com.\ndup.example.com\n",
+    );
+    assert_eq!(plain.duplicates, 2);
+    let abp = engine.load(
+        Format::AdblockPlus,
+        concat!(
+            "||doubleclick.net^\n",
+            "||ads.example.com^\n",
+            "@@||safe.ads.example.com^\n",
+            "||ad*.wild.example^\n",
+            "/^tracker[0-9]+\\.example\\.net$/\n",
+            "@@/^safe\\.tracker\\.example\\.net$/\n",
+            "||dup.example.com^\n",
+            "/[unclosed/\n",
+        ),
+    );
+    assert_eq!(abp.bad_regex, 1);
+    assert!(engine.add_allow_pattern("trusted.example"));
+    assert!(engine.add_allow_pattern("*.wild.example"));
+
+    let snapshot = engine.snapshot();
+    let restored = Engine::from_snapshot(&snapshot).expect("snapshot should restore");
+
+    assert_eq!(restored.blocked_count(), engine.blocked_count());
+    assert_eq!(restored.allowed_count(), engine.allowed_count());
+    assert_eq!(restored.bad_regex_count(), engine.bad_regex_count());
+    assert_eq!(restored.bad_regex_count(), 1);
+
+    let queries = [
+        "hosts.example.com",
+        "deep.hosts.example.com.",
+        "HOSTS.EXAMPLE.COM",
+        "plain.example.com",
+        "notplain.example.com",
+        "doubleclick.net",
+        "a.b.doubleclick.net",
+        "doubleclick.net.evil.com",
+        "ads.example.com",
+        "bad.ads.example.com",
+        "safe.ads.example.com",
+        "deep.safe.ads.example.com",
+        "ad1.wild.example",
+        "x.ad1.wild.example",
+        "bad.wild.example",
+        "tracker42.example.net",
+        "tracker.example.net",
+        "safe.tracker.example.net",
+        "trusted.example",
+        "a.trusted.example",
+        "a.wild.example",
+        "wild.example",
+        "dup.example.com",
+        "unlisted.example",
+        "",
+        "not a domain",
+    ];
+    for query in queries {
+        assert_eq!(
+            restored.classify(query),
+            engine.classify(query),
+            "verdict differs for {query:?}"
+        );
+    }
+    assert_eq!(restored.classify("doubleclick.net"), Verdict::Blocked);
+    assert_eq!(restored.classify("safe.ads.example.com"), Verdict::Allowed);
+    assert_eq!(restored.classify("ad1.wild.example"), Verdict::Allowed);
+    assert_eq!(restored.classify("tracker42.example.net"), Verdict::Blocked);
+
+    // A restored engine keeps accepting new rules and compiling new snapshots.
+    let mut restored = restored;
+    let report = restored.load(Format::AdblockPlus, "||later.example^\n");
+    assert_eq!(report.blocked, 1);
+    assert_eq!(restored.classify("later.example"), Verdict::Blocked);
+    let again = Engine::from_snapshot(&restored.snapshot()).expect("second restore");
+    assert_eq!(again.blocked_count(), restored.blocked_count());
+}
+
+#[test]
+fn empty_engine_snapshot_round_trips() {
+    let engine = Engine::new();
+    assert_eq!(engine.blocked_count(), 0);
+    assert_eq!(engine.allowed_count(), 0);
+    let restored = Engine::from_snapshot(&engine.snapshot()).expect("empty snapshot restores");
+    assert_eq!(restored.blocked_count(), 0);
+    assert_eq!(restored.allowed_count(), 0);
+    assert_eq!(restored.bad_regex_count(), 0);
+    assert_eq!(restored.classify("example.com"), Verdict::Unlisted);
+}
+
+fn assert_invalid_snapshot(bytes: &[u8]) {
+    match Engine::from_snapshot(bytes) {
+        Err(Error::InvalidSnapshot(_)) => {}
+        Ok(_) => panic!("corrupt snapshot was accepted"),
+        Err(other) => panic!("unexpected error variant: {other}"),
+    }
+}
+
+const TEST_MAGIC: &[u8; 8] = b"FERSBLK\0";
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn push_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn test_header() -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(TEST_MAGIC);
+    out.push(1);
+    push_u64(&mut out, 0);
+    out
+}
+
+fn push_empty_trie(out: &mut Vec<u8>) {
+    push_u32(out, 0);
+    push_u32(out, 0);
+    push_u32(out, 0);
+}
+
+fn push_empty_tail(out: &mut Vec<u8>) {
+    push_empty_trie(out);
+    push_u64(out, 0);
+    push_u64(out, 0);
+}
+
+#[test]
+fn corrupt_and_truncated_snapshots_are_rejected() {
+    let mut engine = Engine::new();
+    engine.load(
+        Format::AdblockPlus,
+        "||ads.example.com^\n/^tracker[0-9]+\\.example\\.net$/\n",
+    );
+    let snapshot = engine.snapshot();
+
+    assert_invalid_snapshot(&[]);
+    for prefix_len in 0..snapshot.len() {
+        assert_invalid_snapshot(&snapshot[..prefix_len]);
+    }
+
+    let mut wrong_magic = snapshot.clone();
+    wrong_magic[0] ^= 0xff;
+    assert_invalid_snapshot(&wrong_magic);
+
+    let mut wrong_version = snapshot.clone();
+    wrong_version[8] = 99;
+    assert_invalid_snapshot(&wrong_version);
+
+    let mut trailing = snapshot.clone();
+    trailing.push(0);
+    assert_invalid_snapshot(&trailing);
+
+    assert_invalid_snapshot(&[0u8; 64]);
+    assert_invalid_snapshot(&[0xde; 512]);
+    assert_invalid_snapshot(b"not a ferrous snapshot");
+}
+
+#[test]
+fn malicious_lengths_and_invalid_trie_fields_are_rejected() {
+    // Huge node count in the block trie.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, u32::MAX);
+    push_u32(&mut bytes, 0);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Huge label arena length in the block trie.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, u32::MAX);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Huge child count in the root node.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 2);
+    push_u32(&mut bytes, 3);
+    bytes.extend_from_slice(b"com");
+    bytes.push(0);
+    push_u32(&mut bytes, u32::MAX);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Huge pattern count / source length.
+    let mut bytes = test_header();
+    push_empty_trie(&mut bytes);
+    push_empty_trie(&mut bytes);
+    push_u64(&mut bytes, u64::MAX);
+    assert_invalid_snapshot(&bytes);
+
+    let mut bytes = test_header();
+    push_empty_trie(&mut bytes);
+    push_empty_trie(&mut bytes);
+    push_u64(&mut bytes, 1);
+    push_u64(&mut bytes, u64::MAX);
+    assert_invalid_snapshot(&bytes);
+
+    // Child node index out of range.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 2);
+    push_u32(&mut bytes, 3);
+    bytes.extend_from_slice(b"com");
+    bytes.push(0);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, 5);
+    bytes.push(3);
+    bytes.push(1);
+    push_u32(&mut bytes, 0);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Child label range out of bounds.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 2);
+    push_u32(&mut bytes, 3);
+    bytes.extend_from_slice(b"com");
+    bytes.push(0);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 2);
+    push_u32(&mut bytes, 1);
+    bytes.push(2);
+    bytes.push(1);
+    push_u32(&mut bytes, 0);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Child label length over 63.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 2);
+    push_u32(&mut bytes, 3);
+    bytes.extend_from_slice(b"com");
+    bytes.push(0);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, 1);
+    bytes.push(64);
+    bytes.push(1);
+    push_u32(&mut bytes, 0);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Invalid terminal flag.
+    let mut bytes = test_header();
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 0);
+    bytes.push(2);
+    push_u32(&mut bytes, 0);
+    push_empty_tail(&mut bytes);
+    assert_invalid_snapshot(&bytes);
+
+    // Pattern source that is not valid UTF-8.
+    let mut bytes = test_header();
+    push_empty_trie(&mut bytes);
+    push_empty_trie(&mut bytes);
+    push_u64(&mut bytes, 1);
+    push_u64(&mut bytes, 1);
+    bytes.push(0xff);
+    push_u64(&mut bytes, 0);
+    assert_invalid_snapshot(&bytes);
+
+    // Pattern source that fails to compile.
+    let mut bytes = test_header();
+    push_empty_trie(&mut bytes);
+    push_empty_trie(&mut bytes);
+    push_u64(&mut bytes, 1);
+    let source = b"/[unclosed/";
+    push_u64(&mut bytes, source.len() as u64);
+    bytes.extend_from_slice(source);
+    push_u64(&mut bytes, 0);
+    assert_invalid_snapshot(&bytes);
 }
