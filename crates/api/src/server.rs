@@ -7,7 +7,8 @@ use axum::{
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{
-    Backend, auth::require_auth, dhcp, dns, guardian, handlers, rules, safety, session, wireguard,
+    Backend, auth::require_auth, dhcp, dns, encryption, guardian, handlers, rules, safety, session,
+    wireguard,
 };
 
 /// HTTP API configuration.
@@ -159,6 +160,18 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/dhcp/static-leases/{id}",
             patch(dhcp::patch_static_lease).delete(dhcp::delete_static_lease),
+        )
+        .route(
+            "/api/encryption",
+            get(encryption::get_encryption).put(encryption::put_encryption),
+        )
+        .route(
+            "/api/encryption/certificate",
+            post(encryption::upload_certificate),
+        )
+        .route(
+            "/api/encryption/certificate/self-signed",
+            post(encryption::generate_self_signed),
         )
 }
 

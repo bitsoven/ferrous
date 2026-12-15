@@ -6,6 +6,8 @@ mod backend;
 mod dhcp;
 mod dns;
 mod dto;
+mod encryption;
+mod encryption_validation;
 mod error;
 mod guardian;
 mod handlers;
@@ -25,16 +27,21 @@ pub use dns::{
     RebindingSettings,
 };
 pub use dto::{
-    BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView, CountItem,
-    DEVICE_TYPES, DayStat, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, EnabledService, GuardianPatch,
+    BlockingUpdate, BlockingView, CertificateSource, CertificateUpload, ClientPatch,
+    ClientServicesUpdate, ClientView, CountItem, DEVICE_TYPES, DayStat, DevicePatch, DeviceView,
+    DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView,
+    EnabledService, EncryptionRunningView, EncryptionUpdate, EncryptionView, GuardianPatch,
     GuardianView, ListPatch, ListView, LoginRequest, NewClient, NewList, NewQuota, NewRewrite,
     NewRule, NewTimeRequest, NewWireguardPeer, PasswordChange, PauseRequest, PresetView,
     QueryEntry, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RewritePatch,
-    RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceSchedule, ServiceView,
-    ServicesUpdate, SessionResponse, SessionView, StatsQuery, StatsView, StatusView,
+    RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceSchedule,
+    ServiceView, ServicesUpdate, SessionResponse, SessionView, StatsQuery, StatsView, StatusView,
     TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
     WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+};
+pub use encryption_validation::{
+    DEFAULT_DOH_PATH, MAX_CERT_PEM_BYTES, MAX_SELF_SIGNED_NAMES, normalize_certificate_name,
+    normalize_certificate_names, normalize_doh_path, normalize_encryption_update, normalize_listen,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};

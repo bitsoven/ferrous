@@ -5,13 +5,13 @@ use std::{
 
 use crate::{
     ApiError, BlockingView, ClientView, DeviceView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianView, ListView, PresetView,
-    QueryLogQuery, QueryLogSettings, RewriteView, RuleView, ServiceView, StatsQuery,
+    DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionView, GuardianView, ListView,
+    PresetView, QueryLogQuery, QueryLogSettings, RewriteView, RuleView, ServiceView, StatsQuery,
     TimeRequestQuery, TimeRequestView, UpdateView, WireguardSettingsUpdate, WireguardView,
 };
 
 use super::fixtures::{seed_client, seed_list, seed_time_request};
-use super::{devices, dhcp, dns, rules, services, wireguard};
+use super::{devices, dhcp, dns, encryption, rules, services, wireguard};
 
 #[derive(Clone)]
 pub(crate) struct FakeState {
@@ -23,6 +23,7 @@ pub(crate) struct FakeState {
     pub(super) time_requests: Vec<TimeRequestView>,
     pub(super) wireguard: WireguardView,
     pub(super) dhcp: DhcpView,
+    pub(super) encryption: EncryptionView,
     pub(super) dhcp_leases: Vec<DhcpLeaseView>,
     pub(super) dhcp_static_leases: Vec<DhcpStaticLeaseView>,
     pub(super) devices: Vec<DeviceView>,
@@ -43,6 +44,7 @@ pub(crate) struct FakeState {
     pub(crate) last_time_request_query: Option<TimeRequestQuery>,
     pub(crate) last_wireguard_update: Option<WireguardSettingsUpdate>,
     pub(crate) last_dhcp_update: Option<DhcpSettingsInput>,
+    pub(super) encryption_apply_error: Option<ApiError>,
     pub(crate) wireguard_settings_error: Option<ApiError>,
     pub(crate) update: UpdateView,
     pub(crate) update_error: Option<ApiError>,
@@ -76,6 +78,7 @@ impl FakeBackend {
                 ],
                 wireguard: wireguard::seed(),
                 dhcp: dhcp::seed_settings(),
+                encryption: encryption::seed(),
                 dhcp_leases: dhcp::seed_leases(),
                 dhcp_static_leases: dhcp::seed_static_leases(),
                 devices: devices::seed(),
@@ -100,6 +103,7 @@ impl FakeBackend {
                 last_time_request_query: None,
                 last_wireguard_update: None,
                 last_dhcp_update: None,
+                encryption_apply_error: None,
                 wireguard_settings_error: None,
                 update: UpdateView {
                     current_version: "0.0.0-test".into(),
@@ -125,6 +129,9 @@ impl FakeBackend {
     }
     pub(crate) fn set_update_error(&self, error: Option<ApiError>) {
         self.lock().update_error = error;
+    }
+    pub(crate) fn set_encryption_apply_error(&self, error: Option<ApiError>) {
+        self.lock().encryption_apply_error = error;
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, FakeState> {

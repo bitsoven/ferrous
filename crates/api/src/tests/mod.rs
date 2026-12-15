@@ -4,6 +4,7 @@ mod clients;
 mod devices;
 mod dhcp;
 mod dns;
+mod encryption;
 mod error;
 mod fake;
 mod guardian;

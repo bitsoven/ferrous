@@ -247,6 +247,22 @@ async fn every_api_route_requires_token() {
             Some(json!({ "mac": "aa:bb:cc:dd:ee:01", "ip": "192.168.1.20" })),
         ),
         (Method::DELETE, "/api/dhcp/static-leases/1", None),
+        (Method::GET, "/api/encryption", None),
+        (
+            Method::PUT,
+            "/api/encryption",
+            Some(json!({ "tlsListen": null, "dohListen": null, "dohPath": "/dns-query" })),
+        ),
+        (
+            Method::POST,
+            "/api/encryption/certificate",
+            Some(json!({ "certPem": "x", "keyPem": "y" })),
+        ),
+        (
+            Method::POST,
+            "/api/encryption/certificate/self-signed",
+            Some(json!({ "names": ["localhost"] })),
+        ),
     ];
     for (method, uri, body) in cases {
         let (status, response) = send(&app, build_request(method, uri, body, None)).await;

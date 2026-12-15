@@ -8,10 +8,11 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use ferrous_api::{
-    ApiError, Backend, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, ListPatch, ListView,
-    NewClient, NewList, NewRewrite, PauseRequest, QueryLogQuery, QueryLogSettings, RewritePatch,
-    RewriteView, SafetyUpdate, SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
+    ApiError, Backend, CertificateUpload, ClientPatch, ClientView, DhcpLeaseView,
+    DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView,
+    EncryptionUpdate, EncryptionView, ListPatch, ListView, NewClient, NewList, NewRewrite,
+    PauseRequest, QueryLogQuery, QueryLogSettings, RewritePatch, RewriteView, SafetyUpdate,
+    SafetyView, SelfSignedRequest, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
 use crate::cache::Cache;
@@ -32,6 +33,7 @@ mod auth;
 mod devices;
 mod dhcp;
 mod dns;
+mod encryption;
 mod guardian;
 mod querylog;
 mod rules;
@@ -58,6 +60,7 @@ pub(crate) struct ApiBackend {
     pub(super) dhcp: Arc<DhcpManager>,
     pub(super) devices: Arc<Devices>,
     pub(super) dns: SharedDns,
+    pub(super) encryption: Arc<crate::encryption::EncryptionManager>,
     pub(super) started: Instant,
     pub(super) querylog_retention: Arc<AtomicU32>,
 }
@@ -76,6 +79,7 @@ pub(crate) struct ApiBackendDeps {
     pub devices: Arc<Devices>,
     pub dns: SharedDns,
     pub querylog_retention: Arc<AtomicU32>,
+    pub encryption: Arc<crate::encryption::EncryptionManager>,
 }
 
 impl ApiBackend {
@@ -93,6 +97,7 @@ impl ApiBackend {
             dhcp: deps.dhcp,
             devices: deps.devices,
             dns: deps.dns,
+            encryption: deps.encryption,
             started: Instant::now(),
             querylog_retention: deps.querylog_retention,
         })
@@ -577,6 +582,31 @@ impl Backend for ApiBackend {
 
     async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError> {
         self.delete_dhcp_static_lease_api(id).await
+    }
+
+    async fn encryption(&self) -> Result<EncryptionView, ApiError> {
+        self.encryption_api().await
+    }
+
+    async fn update_encryption(
+        &self,
+        update: EncryptionUpdate,
+    ) -> Result<EncryptionView, ApiError> {
+        self.update_encryption_api(update).await
+    }
+
+    async fn upload_certificate(
+        &self,
+        upload: CertificateUpload,
+    ) -> Result<EncryptionView, ApiError> {
+        self.upload_certificate_api(upload).await
+    }
+
+    async fn generate_self_signed(
+        &self,
+        request: SelfSignedRequest,
+    ) -> Result<EncryptionView, ApiError> {
+        self.generate_self_signed_api(request).await
     }
 }
 

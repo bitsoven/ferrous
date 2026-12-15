@@ -43,6 +43,7 @@ where
     let store = Arc::new(Store::open(config.state_db.as_deref())?);
     let filter = lists::start(&config, Arc::clone(&store)).await?;
     let dns = dns_settings::load_or_seed(&store, &config)?;
+    let encryption_settings = crate::encryption::load_or_seed(&store, &config)?;
     let cache = Arc::new(Mutex::new(Cache::with_policy(
         dns.cache.enabled,
         dns.cache.capacity,
@@ -90,6 +91,12 @@ where
         // the API reports the endpoint as not running.
         tracing::warn!(error = %err, "DHCP server did not start");
     }
+    let encryption =
+        crate::encryption::EncryptionManager::new(SharedForwarder(Arc::clone(&forwarder)));
+    encryption
+        .apply(&encryption_settings)
+        .await
+        .map_err(|err| Error::Config(format!("cannot start TLS listeners: {err}")))?;
     let admin = listeners::start_api(
         &config,
         listeners::ApiDeps {
@@ -101,6 +108,7 @@ where
             dhcp: Arc::clone(&dhcp),
             dns: shared_dns,
             querylog_retention,
+            encryption: Arc::clone(&encryption),
         },
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
@@ -112,9 +120,10 @@ where
     // Dropping the server releases the handler's Arcs, so the cache and the log
     // writer can be flushed rather than abandoned.
     drop(server);
+    listeners::stop_api(admin).await;
+    encryption.stop().await;
     wireguard.stop().await;
     dhcp.stop().await;
-    listeners::stop_api(admin).await;
     listeners::finish(&cache, query_log);
     Ok(())
 }

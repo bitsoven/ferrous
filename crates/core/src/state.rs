@@ -15,6 +15,7 @@ mod clients;
 mod devices;
 mod dhcp;
 mod dns;
+mod encryption;
 mod rewrites;
 mod rules;
 mod safety;
@@ -105,6 +106,10 @@ pub struct Store {
     pub(crate) conn: Mutex<Connection>,
     /// Directory for compiled-list snapshots, when the store is file-backed.
     cache_dir: Option<PathBuf>,
+    /// Directory holding `state_db`, when the store is file-backed.
+    state_dir: Option<PathBuf>,
+    /// Ephemeral managed TLS directory for in-memory stores, created on demand.
+    tls_temp: Mutex<Option<PathBuf>>,
     /// In-memory snapshot of rewrites and the Safe Search switch.
     pub(crate) safety: std::sync::Arc<crate::safety::Runtime>,
 }
@@ -130,15 +135,22 @@ impl Store {
         rewrites::migrate(&conn).map_err(sql_error)?;
         safety::migrate(&conn).map_err(sql_error)?;
         dhcp::migrate(&conn).map_err(sql_error)?;
+        encryption::migrate(&conn).map_err(sql_error)?;
         // `<state_db>.cache/` keeps snapshots next to the database they belong to.
         let cache_dir = path.map(|path| {
             let mut name = path.as_os_str().to_os_string();
             name.push(".cache");
             PathBuf::from(name)
         });
+        let state_dir = path.map(|path| match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => PathBuf::from("."),
+        });
         let store = Self {
             conn: Mutex::new(conn),
             cache_dir,
+            state_dir,
+            tls_temp: Mutex::new(None),
             safety: std::sync::Arc::new(crate::safety::Runtime::default()),
         };
         store.safety.reload(&store)?;
@@ -147,6 +159,28 @@ impl Store {
 
     pub(crate) fn cache_dir(&self) -> Option<&Path> {
         self.cache_dir.as_deref()
+    }
+
+    /// Managed TLS directory: `<state_db parent>/tls`, or an ephemeral temp
+    /// directory for in-memory stores (tests without `state_db`).
+    pub(crate) fn tls_dir(&self) -> Result<PathBuf> {
+        if let Some(dir) = &self.state_dir {
+            return Ok(dir.join("tls"));
+        }
+        let mut temp = self
+            .tls_temp
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(dir) = temp.as_ref() {
+            return Ok(dir.clone());
+        }
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random)
+            .map_err(|err| Error::State(format!("tls temp directory: {err}")))?;
+        let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("ferrous-tls-{}-{suffix}", std::process::id()));
+        *temp = Some(dir.clone());
+        Ok(dir)
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
