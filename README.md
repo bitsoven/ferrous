@@ -7,11 +7,12 @@ features neither has. The rules binding every change are in
 
 ## Status
 
-**Phase 0 (forwarding)** — done in code: UDP and TCP serving, plain-DNS
-upstreams with TCP retry on truncation. The competitor benchmark on a Pi Zero
-2 W is still owed; see `bench/`.
+Implemented and covered by the test suite unless noted below.
 
-**Phase 1 (blocking engine)** — implemented:
+**Forwarding** — UDP and TCP serving, plain-DNS upstreams with TCP retry on
+truncation.
+
+**Blocking engine**
 - parsers for hosts-file, Adblock-Plus syntax and plain domain lists on one
   shared line reader; one internal representation (exact domain, `*` wildcard,
   regex)
@@ -21,13 +22,7 @@ upstreams with TCP retry on truncation. The competitor benchmark on a Pi Zero
   Pi-hole `adlists.list` import
 - default bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small
 
-The Phase 1 exit criterion — classification matching Pi-hole for the same lists
-on a 500-ad / 500-clean set — has a committed harness
-(`crates/core/tests/real_lists.rs`, ignored by default because it downloads the
-live lists). The Pi-hole side of that comparison has not been run yet. No
-benchmark number in this repository is estimated.
-
-**Phase 2 (serving parity)** — partly implemented:
+**Resolver**
 - response cache with correct TTL decrement/expiry, LRU-bounded, `cache_capacity`
   (default 10,000; `0` disables). Block decisions run before the cache.
 - SQLite query log with bounded retention (1–365 days, default 7), batched writes
@@ -42,10 +37,7 @@ benchmark number in this repository is estimated.
   here) and the optional DHCP server (no consumer of client identity until
   per-client config).
 
-The Phase 2 exit criterion — a week as the household's DNS server with zero
-noticed regressions — has not been attempted.
-
-**Phase 3 (admin API and UI)** — implemented:
+**Admin API and UI**
 - axum REST API (`crates/api`): status, list CRUD + refresh, client CRUD with
   per-client list assignment, query-log pages, stats. Bearer-token auth
   (mandatory when bound off loopback), JSON errors, exact-path UI serving.
@@ -54,12 +46,8 @@ noticed regressions — has not been attempted.
 - persistent SQLite state for lists and clients; config list settings seed an
   empty database, after which the API is authoritative. Per-client assignment is
   enforced at query time and changes apply immediately.
-- still to prove: the Phase 3 exit criterion — a first-time user doing
-  add-client → assign-list → read-log through the UI alone. The UI was
-  browser-tested against a mock API and the real stack was verified over HTTP,
-  but not by a human click-through.
 
-**Phase 4 (Guardian Mode)** — implemented:
+**Guardian Mode**
 - lists carry a `category` and an `action`: `block` lists block matches, `track`
   lists only classify traffic so quotas can meter it.
 - per-client, per-category quotas in minutes/day with weekday masks; usage is
@@ -72,12 +60,8 @@ noticed regressions — has not been attempted.
   notify the webhook. Delivery never blocks DNS.
 - `/request.html` lets a device ask for more time without the admin token; the
   Guardian tab approves or denies.
-- still to prove: the Phase 4 exit criterion (a 2-hour quota blocking exactly at
-  the mark, resetting at midnight, and instant pause) under real household use.
-  The behavior is covered by unit and end-to-end tests, not yet by a day of
-  lived use.
 
-**Phase 5 (cross-network enforcement)** — implemented as DNS-only tunnelling:
+**WireGuard (DNS-only)**
 - embedded WireGuard endpoint (`boringtun`) carrying DNS for tunnel peers,
   configured **entirely in the WireGuard tab**: listen address, virtual DNS IP,
   server key pair (generated there) and enable/disable. Changes apply live —
@@ -87,14 +71,28 @@ noticed regressions — has not been attempted.
   Guardian quotas apply off-network with no extra rules. `[wireguard]` in the
   config file is optional and only seeds an empty state database.
 - client tunnel configuration: `AllowedIPs = <dns_ip>/32`, so only DNS is routed
-  to Ferrous — the native equivalent of a Tailscale DNS-only override.
+  to Ferrous.
 - not implemented: full exit-node mode (route all device traffic). That needs a
   TUN device, NAT and root; it is a deployment mode, not required for filtering,
   and is documented as the distinction rather than pretended to exist.
-- still to prove: a physical phone on an unrelated network (the Phase 5 exit
-  criterion). The tunnel is covered by an in-process WireGuard client test that
-  handshakes, blocks a listed domain, forwards a clean one, and has a per-client
-  pause applied by tunnel IP.
+
+### Not yet verified
+
+No benchmark number in this repository is estimated. Still outstanding:
+- competitor benchmark on a Pi Zero 2 W (`bench/`)
+- classification matching Pi-hole for the same lists on a 500-ad / 500-clean
+  set; the harness is `crates/core/tests/real_lists.rs` (ignored by default
+  because it downloads the live lists) and the Pi-hole side has not been run
+- a week as the household's DNS server with zero noticed regressions
+- a first-time user doing add-client → assign-list → read-log through the UI
+  alone; the UI has been browser-tested against a mock API and the real stack
+  verified over HTTP, not by a human click-through
+- a 2-hour quota blocking at the mark, resetting at midnight and instant pause
+  under real household use (covered by unit and end-to-end tests, not by lived
+  use)
+- a physical phone on an unrelated network; the tunnel is covered by an
+  in-process WireGuard client test that handshakes, blocks a listed domain,
+  forwards a clean one, and has a per-client pause applied by tunnel IP
 
 ## Layout
 
@@ -246,8 +244,8 @@ warnings instead of being dropped silently.
 
 ## Deliberately absent
 
-Upstream DoQ, DHCP, and WireGuard full-tunnel (exit-node) mode. Each arrives with
-its own phase (RULES §6).
+Upstream DoQ, DHCP, and WireGuard full-tunnel (exit-node) mode. They are left
+out deliberately (RULES §6).
 
 ## License
 
