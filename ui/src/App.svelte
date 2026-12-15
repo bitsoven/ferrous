@@ -6,20 +6,22 @@
   import Icon from './lib/Icon.svelte';
   import Login from './components/Login.svelte';
   import ChangePassword from './components/ChangePassword.svelte';
-  import Dashboard from './components/Dashboard.svelte';
-  import Lists from './components/Lists.svelte';
-  import Clients from './components/Clients.svelte';
-  import Devices from './components/Devices.svelte';
-  import Services from './components/Services.svelte';
-  import Filters from './components/Filters.svelte';
-  import Dns from './components/Dns.svelte';
-  import Dhcp from './components/Dhcp.svelte';
-  import Encryption from './components/Encryption.svelte';
+  import DashboardHub from './components/DashboardHub.svelte';
+  import ClientsDevices from './components/ClientsDevices.svelte';
+  import Filtering from './components/Filtering.svelte';
+  import Network from './components/Network.svelte';
   import WireGuard from './components/WireGuard.svelte';
   import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
-  import Stats from './components/Stats.svelte';
   import Backup from './components/Backup.svelte';
+
+  const navGroups = SECTIONS.reduce((groups, section) => {
+    const name = section.group || 'Console';
+    const last = groups[groups.length - 1];
+    if (last && last.name === name) last.items.push(section);
+    else groups.push({ name, items: [section] });
+    return groups;
+  }, []);
 
   let phase = $state('checking'); // checking | login | ready | error
   let sessionError = $state('');
@@ -183,17 +185,19 @@
       </div>
 
       <nav class="nav" aria-label="Admin sections">
-        <p class="nav-label">Console</p>
-        {#each SECTIONS as s (s.id)}
-          <button
-            type="button"
-            class="nav-item"
-            aria-current={tab === s.id ? 'page' : undefined}
-            onclick={() => select(s.id)}
-          >
-            <Icon name={s.icon} size={18} />
-            <span>{s.label}</span>
-          </button>
+        {#each navGroups as group (group.name)}
+          <p class="nav-label">{group.name}</p>
+          {#each group.items as s (s.id)}
+            <button
+              type="button"
+              class="nav-item"
+              aria-current={tab === s.id ? 'page' : undefined}
+              onclick={() => select(s.id)}
+            >
+              <Icon name={s.icon} size={18} />
+              <span>{s.label}</span>
+            </button>
+          {/each}
         {/each}
       </nav>
 
@@ -246,36 +250,24 @@
       <main class="page">
         {#key `${tab}:${epoch}`}
           {#if tab === 'dashboard'}
-            <Dashboard
+            <DashboardHub
               {update}
               {updateChecking}
               {updateError}
               oncheck={checkForUpdate}
             />
-          {:else if tab === 'lists'}
-            <Lists />
-          {:else if tab === 'clients'}
-            <Clients />
-          {:else if tab === 'devices'}
-            <Devices />
-          {:else if tab === 'services'}
-            <Services />
-          {:else if tab === 'filters'}
-            <Filters />
-          {:else if tab === 'dns'}
-            <Dns />
-          {:else if tab === 'encryption'}
-            <Encryption />
-          {:else if tab === 'dhcp'}
-            <Dhcp />
-          {:else if tab === 'wireguard'}
-            <WireGuard />
-          {:else if tab === 'guardian'}
-            <Guardian />
           {:else if tab === 'querylog'}
             <QueryLog />
-          {:else if tab === 'stats'}
-            <Stats />
+          {:else if tab === 'clients'}
+            <ClientsDevices />
+          {:else if tab === 'filtering'}
+            <Filtering />
+          {:else if tab === 'network'}
+            <Network />
+          {:else if tab === 'guardian'}
+            <Guardian />
+          {:else if tab === 'wireguard'}
+            <WireGuard />
           {:else if tab === 'backup'}
             <Backup />
           {/if}

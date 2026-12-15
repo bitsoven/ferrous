@@ -349,6 +349,30 @@ code {
   color: var(--faint);
 }
 
+.nav-label:not(:first-child) {
+  margin-top: 0.7rem;
+}
+
+/* Hub tab bar shared by Dashboard, Clients & devices, Filtering and Network. */
+.hub-tabs {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: thin;
+}
+
+.hub-tabs button {
+  white-space: nowrap;
+  flex: none;
+}
+
+@media (max-width: 640px) {
+  .hub-tabs {
+    align-self: stretch;
+  }
+}
+
 .nav-item {
   position: relative;
   appearance: none;
