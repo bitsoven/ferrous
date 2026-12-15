@@ -104,6 +104,31 @@ truncation.
   If the netlink socket is unavailable (for example a sandbox without
   `AF_NETLINK`), discovery falls back to `/proc/net/arp` (IPv4 only) and logs
   once; the shipped systemd unit allows `AF_NETLINK`.
+- encryption (`/api/encryption`): DoT/DoH listener settings (listen addresses,
+  DoH path, enable/disable) and certificate management via the **Encryption**
+  tab. Upload a PEM certificate + key or generate a self-signed ECDSA P-256
+  certificate (hostnames/IP SANs, 825 days); managed files are stored under
+  `<state_db parent>/tls/` with 0700/0600 permissions, and private keys are
+  write-only (never returned or logged). Listener/certificate changes restart
+  the TLS listeners live and roll back on bind/validation failure; config
+  `tls_listen`/`doh_listen`/`tls_cert`/`tls_key`/`doh_path` seed first run.
+  ACME/Let's Encrypt and DoQ are not implemented.
+- backup & restore (`/api/backup`, `/api/backup/restore`): versioned
+  `ferrous-backup` v1 JSON of non-secret configuration (lists, clients with
+  list/quotas/services overrides, guardian alert categories, global blocked
+  services, custom rules, blocking mode, rewrites, Safe Search, DNS settings,
+  DHCP settings/static leases, query-log settings, device overrides). Excludes
+  users/sessions, API token, WireGuard settings/keys, alert webhook URL,
+  query-log history, dynamic DHCP leases/cache and pause state. Restore
+  validates the whole document before writing, replaces managed configuration
+  in one SQLite transaction, resyncs runtime state live, and reports restored
+  counts (plus `restartRequired` if a runtime apply failed). The **Backup** tab
+  downloads backups and restores them via file preview + confirmation.
+- query-log rows have **Block** / **Allow** quick actions that open a
+  prefilled rule dialog (`||domain^` / `@@||domain^`) and save through
+  `/api/rules`; the **Filters** presets tab has **Parental control**,
+  **Safe Browsing** and **Safe Search** shortcut cards that install the
+  curated `adult` / `security` preset lists and toggle Safe Search.
 
 **Guardian Mode**
 - lists carry a `category` and an `action`: `block` lists block matches, `track`
@@ -211,12 +236,17 @@ paths `/var/lib/misc/dnsmasq.leases`, `/var/lib/dhcp/dhcpd.leases` and
 `/var/lib/kea/kea-leases4.csv` are tried if present). Devices routed through
 another router or isolated by guest Wi-Fi show only the IP Ferrous sees.
 
-DoT/DoH are off until their listeners and a certificate are configured. For a
-local test certificate:
+DoT/DoH are off until a certificate and listener addresses are configured in
+the **Encryption** tab (or `/api/encryption`): upload a PEM certificate/key or
+generate a self-signed one there, then set the DoT/DoH listen addresses and DoH
+path. The config keys `tls_listen`, `doh_listen`, `tls_cert`, `tls_key` and
+`doh_path` only seed the first run. For a local test certificate outside the
+UI:
 
 ```sh
 cargo run -p ferrous-core --example gen-cert -- /tmp/ferrous-certs
-# then set tls_listen / doh_listen / tls_cert / tls_key in ferrous.toml
+# seed tls_listen / doh_listen / tls_cert / tls_key in ferrous.toml on a fresh DB,
+# or upload /tmp/ferrous-certs/cert.pem and key.pem in the Encryption tab
 curl --cacert /tmp/ferrous-certs/cert.pem --http2 \
   -H 'content-type: application/dns-message' --data-binary @query.bin \
   https://localhost:8443/dns-query
@@ -332,6 +362,40 @@ CNAME; question remains the original name, authoritative `NOERROR`):
 | YouTube | `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtubekids.com`, `youtube-nocookie.com`, `youtu.be`, `youtubei.googleapis.com`, `youtube.googleapis.com` (and `www.` variants) | `restrict.youtube.com` |
 | Ecosia | `ecosia.org`, `www.ecosia.org` | `safe.ecosia.org` |
 | Pixabay | `pixabay.com`, `www.pixabay.com` | `safe.pixabay.com` |
+
+## Backup and restore
+
+`GET /api/backup` returns a versioned JSON document:
+
+```json
+{ "format": "ferrous-backup", "version": 1, "createdUnix": 1797350000,
+  "data": { "lists": [], "clients": [], "guardian": {}, "services": [],
+            "rules": [], "blocking": {}, "rewrites": [], "safety": {},
+            "dns": {}, "dhcp": {}, "queryLog": {}, "devices": [] } }
+```
+
+It contains configuration only: lists (URL, format, interval, enabled,
+category, action), clients (name, IP, enabled, list assignments, quotas,
+services override), Guardian alert categories, global blocked services with
+schedules, custom/allow rules, blocking mode, rewrites, Safe Search, full DNS
+settings, DHCP settings + static leases, query-log retention/anonymizer and
+device label/type overrides. It never contains admin users/password hashes or
+sessions, the API token, WireGuard settings/peers/private keys, the alert
+webhook URL, query-log rows, dynamic DHCP leases, cached list snapshots or
+pause/time-request state.
+
+`POST /api/backup/restore` accepts the same document, rejects unsupported
+format/version, unknown or malformed entries, duplicate list/client/rule/
+rewrite/static-lease conflicts and invalid DNS/DHCP/service values before
+writing anything, then applies all changes in one SQLite transaction. Restore
+replaces the managed sections above (list rows are reset and reloaded in the
+background; client/household pause state and time requests are cleared) while
+leaving users, tokens, WireGuard and the alert webhook untouched. It returns
+`{ "restored": { ...counts... }, "restartRequired": false }`; runtime state is
+resynced live, and `restartRequired` is only true if a post-commit runtime
+apply failed (the database restore still succeeded). The **Backup** tab
+downloads a dated JSON file, previews an uploaded backup and requires
+confirmation before restoring.
 
 ## Check
 
@@ -484,9 +548,8 @@ the whole import unless the YAML itself is unparseable.
 Upstream DoQ, DHCPv6, DNSSEC validation, built-in ACME/Let's Encrypt
 certificate issuance, WireGuard full-tunnel (exit-node) mode, and
 multi-identifier client rules (clients are keyed by a single IP; MAC/CIDR
-identifiers are not implemented). The DoT/DoH listener and certificate paths
-still come from the TOML config rather than the admin UI. Each is left out
-rather than stubbed (RULES §6).
+identifiers are not implemented). Each is left out rather than stubbed
+(RULES §6).
 
 ## License
 
