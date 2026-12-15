@@ -403,6 +403,7 @@ confirmation before restoring.
 ## Check
 
 ```sh
+cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo bench -p ferrous-blocklist --bench trie -- --quick
@@ -414,6 +415,29 @@ The criterion benchmarks measure the trie and the forwarding path against
 themselves, for regression tracking. Competitor comparison is `bench/load.sh`.
 Measured resource use (dev machine + blank target tables) is in
 [docs/RESOURCES.md](docs/RESOURCES.md).
+
+### UI smoke test
+
+`ui/qa/smoke.mjs` starts a throwaway Ferrous instance (fresh temp dir, free
+loopback ports, loopback open mode, update checks stubbed) and drives the built
+UI in headless Chromium with Playwright. It checks the sidebar and page hubs,
+query-log quick block dialog, mobile horizontal overflow (390×844), and fails on
+any console error/warning, page error or failed request.
+
+```sh
+(cd ui && npm ci && npm run build && npx playwright install chromium)
+cargo build -p ferrous --bin ferrous
+node ui/qa/smoke.mjs    # or: cd ui && npm run smoke
+```
+
+The script uses `target/debug/ferrous` and `ui/dist` by default; override with
+`FERROUS_BIN=/path/to/ferrous`, point at an existing Chrome with `CHROME_PATH`,
+or run headed with `--headed` / `SMOKE_HEADED=1`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on pushes to `main` and pull
+requests: Rust formatting, Clippy and workspace tests; a UI build that must
+match the committed `ui/dist`; and the browser smoke test against a freshly
+built debug binary.
 
 ## Migrate from Pi-hole or AdGuard Home
 
