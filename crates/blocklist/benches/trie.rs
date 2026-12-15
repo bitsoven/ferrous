@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use ferrous_blocklist::DomainTrie;
+use ferrous_blocklist::{DomainTrie, Engine, Format};
 
 const ENTRIES: usize = 200_000;
 const HIT_INDEX: usize = 150_000;
@@ -50,5 +50,29 @@ fn bench_lookup(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, bench_lookup);
+fn pattern_engine() -> Engine {
+    let mut engine = Engine::new();
+    let rules: Vec<String> = (0..32)
+        .map(|i| format!("/^tracker{i}\\.[a-z]+\\.example$/"))
+        .collect();
+    engine.load(Format::AdblockPlus, &rules.join("\n"));
+    engine
+}
+
+fn bench_classify(c: &mut Criterion) {
+    let engine = pattern_engine();
+    let hit = String::from("tracker31.ads.example");
+    let miss = String::from("unlisted.example");
+    assert!(engine.is_blocked(&hit));
+    assert!(!engine.is_blocked(&miss));
+
+    c.bench_function("classify/regex_hit", |b| {
+        b.iter(|| black_box(&engine).classify(black_box(hit.as_str())));
+    });
+    c.bench_function("classify/regex_miss", |b| {
+        b.iter(|| black_box(&engine).classify(black_box(miss.as_str())));
+    });
+}
+
+criterion_group!(benches, bench_lookup, bench_classify);
 criterion_main!(benches);

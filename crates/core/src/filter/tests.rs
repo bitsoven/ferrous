@@ -32,7 +32,7 @@ fn track_list(id: i64, category: &str, rules: &str) -> ListMatcher {
 fn service(id: &str, rules: &str, global: Option<Option<ServiceSchedule>>) -> ServiceMatcher {
     ServiceMatcher {
         id: id.to_string(),
-        engine: engine(rules),
+        engine: Arc::new(engine(rules)),
         global_schedule: global,
     }
 }
@@ -377,4 +377,30 @@ fn custom_rule_precedence_in_filter() {
         Outcome::Allowed,
         "the global allowlist beats an ordinary custom block"
     );
+}
+
+#[test]
+fn query_names_are_normalized_and_invalid_names_are_unlisted() {
+    let filter = filter(service_state());
+    let ip: IpAddr = "192.0.2.99".parse().expect("ip");
+    let now = at(2024, 1, 1, 12, 0);
+
+    for (canonical, raw) in [
+        ("ads.example", "ADS.EXAMPLE."),
+        ("x.trusted.example", " X.TRUSTED.EXAMPLE. "),
+        ("discord.com", "DISCORD.COM."),
+    ] {
+        assert_eq!(
+            filter.evaluate_at(ip, raw, RecordType::A, &now),
+            filter.evaluate_at(ip, canonical, RecordType::A, &now),
+            "{raw}"
+        );
+    }
+    for bad in ["", ".", ".ads.example", "ads..example", "not a domain"] {
+        assert_eq!(
+            filter.evaluate_at(ip, bad, RecordType::A, &now),
+            Outcome::Unlisted,
+            "{bad:?}"
+        );
+    }
 }

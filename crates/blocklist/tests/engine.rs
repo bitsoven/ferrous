@@ -395,3 +395,96 @@ fn malicious_lengths_and_invalid_trie_fields_are_rejected() {
     push_u64(&mut bytes, 0);
     assert_invalid_snapshot(&bytes);
 }
+
+#[test]
+fn multiple_wildcards_and_regexes_block_and_allow_across_snapshot() {
+    let mut engine = Engine::new();
+    let report = engine.load(
+        Format::AdblockPlus,
+        concat!(
+            "||ad*.wild1.example^\n",
+            "||ad*.wild2.example^\n",
+            "/^tracker[0-9]+\\.example$/\n",
+            "/^beacon[0-9]+\\.example$/\n",
+            "@@||safe.wild1.example^\n",
+            "@@||safe.wild2.example^\n",
+            "@@||good*.wild2.example^\n",
+            "@@/^allowed\\.[a-z]+\\.example$/\n",
+            "/[unclosed/\n",
+        ),
+    );
+    assert_eq!(report.blocked, 4);
+    assert_eq!(report.allowed, 4);
+    assert_eq!(report.bad_regex, 1);
+    assert_eq!(engine.blocked_count(), 4);
+    assert_eq!(engine.allowed_count(), 4);
+
+    let blocked = [
+        "ad1.wild1.example",
+        "x.ad2.wild2.example",
+        "tracker42.example",
+        "beacon7.example",
+    ];
+    let allowed = [
+        "safe.wild1.example",
+        "deep.safe.wild1.example",
+        "safe.wild2.example",
+        "good1.wild2.example",
+        "allowed.foo.example",
+    ];
+    for query in blocked {
+        assert_eq!(engine.classify(query), Verdict::Blocked, "{query}");
+    }
+    for query in allowed {
+        assert_eq!(engine.classify(query), Verdict::Allowed, "{query}");
+    }
+    for query in [
+        "bad.wild1.example",
+        "good.wild1.example",
+        "tracker.example",
+        "allowed.foo.bar.example",
+    ] {
+        assert_eq!(engine.classify(query), Verdict::Unlisted, "{query}");
+    }
+
+    let restored = Engine::from_snapshot(&engine.snapshot()).expect("snapshot restores");
+    assert_eq!(restored.blocked_count(), engine.blocked_count());
+    assert_eq!(restored.allowed_count(), engine.allowed_count());
+    assert_eq!(restored.bad_regex_count(), 1);
+    for query in blocked.into_iter().chain(allowed) {
+        assert_eq!(restored.classify(query), engine.classify(query), "{query}");
+    }
+}
+
+#[test]
+fn classify_normalized_agrees_with_raw_classify_on_canonical_names() {
+    let engine = engine_from("||ads.example^\n@@||ok.ads.example^\n/^tracker[0-9]+\\.example$/\n");
+    let normalize = ferrous_blocklist::lines::normalize;
+    for raw in [
+        "ads.example",
+        "ADS.EXAMPLE.",
+        "ok.ads.example",
+        "OK.ADS.EXAMPLE.",
+        "tracker12.example",
+        "TRACKER12.EXAMPLE.",
+        "clean.example",
+    ] {
+        let canonical = normalize(raw).expect("valid name");
+        assert_eq!(
+            engine.classify_normalized(&canonical),
+            engine.classify(raw),
+            "{raw}"
+        );
+    }
+    for bad in [
+        "",
+        ".",
+        ".ads.example",
+        "a..b",
+        "not a domain",
+        "münchen.de",
+    ] {
+        assert_eq!(engine.classify(bad), Verdict::Unlisted, "{bad}");
+        assert!(normalize(bad).is_none(), "{bad}");
+    }
+}

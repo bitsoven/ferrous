@@ -15,7 +15,7 @@
 use crate::error::{Error, Result};
 use crate::trie::DomainTrie;
 
-use super::{Engine, Pattern, compile};
+use super::{Engine, PatternSet, compile};
 
 const MAGIC: &[u8; 8] = b"FERSBLK\0";
 const FORMAT_VERSION: u8 = 1;
@@ -97,15 +97,15 @@ fn read_len(reader: &mut Reader<'_>, what: &str) -> Result<usize> {
     usize::try_from(raw).map_err(|_| invalid(format!("{what} does not fit in usize")))
 }
 
-fn encode_patterns(patterns: &[Pattern], out: &mut Vec<u8>) {
-    push_u64(out, patterns.len() as u64);
-    for pattern in patterns {
-        push_u64(out, pattern.source.len() as u64);
-        out.extend_from_slice(pattern.source.as_bytes());
+fn encode_patterns(patterns: &PatternSet, out: &mut Vec<u8>) {
+    push_u64(out, patterns.sources.len() as u64);
+    for source in &patterns.sources {
+        push_u64(out, source.len() as u64);
+        out.extend_from_slice(source.as_bytes());
     }
 }
 
-fn decode_patterns(reader: &mut Reader<'_>) -> Result<Vec<Pattern>> {
+fn decode_patterns(reader: &mut Reader<'_>) -> Result<PatternSet> {
     let count = read_len(reader, "pattern count")?;
     let minimum = count
         .checked_mul(MIN_PATTERN_BYTES)
@@ -114,16 +114,20 @@ fn decode_patterns(reader: &mut Reader<'_>) -> Result<Vec<Pattern>> {
         return Err(invalid("pattern count exceeds snapshot size"));
     }
 
-    let mut patterns = Vec::with_capacity(count);
+    let mut patterns = PatternSet::default();
+    patterns.sources.reserve(count);
     for _ in 0..count {
         let len = read_len(reader, "pattern length")?;
         let bytes = reader.read_bytes(len)?;
         let source = std::str::from_utf8(bytes)
             .map_err(|_| invalid("pattern source is not UTF-8"))?
             .to_owned();
-        let regex = compile(&source).ok_or_else(|| invalid("pattern source failed to compile"))?;
-        patterns.push(Pattern { source, regex });
+        compile(&source).ok_or_else(|| invalid("pattern source failed to compile"))?;
+        patterns.sources.push(source);
     }
+    patterns
+        .rebuild()
+        .map_err(|err| invalid(format!("pattern set failed to compile: {err}")))?;
     Ok(patterns)
 }
 

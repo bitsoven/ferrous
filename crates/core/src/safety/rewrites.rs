@@ -180,37 +180,43 @@ pub(crate) fn lookup<'a>(
     qtype: RecordType,
 ) -> Option<Lookup<'a>> {
     let domain = match_domain(rules, name)?;
-    let candidates: Vec<&Rewrite> = rules.iter().filter(|rule| rule.domain == domain).collect();
-    let find = |kind: RewriteKind| candidates.iter().find(|rule| rule.kind == kind).copied();
-    let chosen = match qtype {
-        RecordType::A => find(RewriteKind::A).or_else(|| find(RewriteKind::Cname)),
-        RecordType::AAAA => find(RewriteKind::Aaaa).or_else(|| find(RewriteKind::Cname)),
-        RecordType::CNAME => find(RewriteKind::Cname),
-        _ => find(RewriteKind::Cname),
-    };
-    Some(chosen.map_or(Lookup::Forward, Lookup::Answer))
+    let mut cname = None;
+    for rule in rules {
+        if rule.domain != domain {
+            continue;
+        }
+        if matches!(
+            (qtype, rule.kind),
+            (RecordType::A, RewriteKind::A) | (RecordType::AAAA, RewriteKind::Aaaa)
+        ) {
+            return Some(Lookup::Answer(rule));
+        }
+        if rule.kind == RewriteKind::Cname && cname.is_none() {
+            cname = Some(rule);
+        }
+    }
+    Some(cname.map_or(Lookup::Forward, Lookup::Answer))
 }
 
 fn match_domain<'a>(rules: &'a [Rewrite], name: &str) -> Option<&'a str> {
-    if let Some(exact) = rules
-        .iter()
-        .find(|rule| !rule.domain.starts_with("*.") && rule.domain == name)
-    {
-        return Some(exact.domain.as_str());
+    let mut wildcard: Option<&'a str> = None;
+    for rule in rules {
+        if let Some(suffix) = rule.domain.strip_prefix("*.") {
+            let matches = name
+                .strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.ends_with('.'));
+            if matches && wildcard.is_none_or(|current| wildcard_better(&rule.domain, current)) {
+                wildcard = Some(&rule.domain);
+            }
+        } else if rule.domain == name {
+            return Some(&rule.domain);
+        }
     }
-    rules
-        .iter()
-        .filter_map(|rule| {
-            rule.domain
-                .strip_prefix("*.")
-                .map(|suffix| (suffix, &rule.domain))
-        })
-        .filter(|(suffix, _)| {
-            name.strip_suffix(suffix)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-        })
-        .map(|(_, domain)| domain.as_str())
-        .max_by(|a, b| a.len().cmp(&b.len()).then_with(|| b.cmp(a)))
+    wildcard
+}
+
+fn wildcard_better(candidate: &str, current: &str) -> bool {
+    candidate.len() > current.len() || (candidate.len() == current.len() && candidate < current)
 }
 
 #[cfg(test)]

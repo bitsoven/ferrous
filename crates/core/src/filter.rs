@@ -11,7 +11,7 @@ use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Local};
 use ferrous_api::ServiceSchedule;
-use ferrous_blocklist::{Engine, Verdict};
+use ferrous_blocklist::{Engine, Verdict, lines::normalize};
 use hickory_proto::rr::RecordType;
 
 use crate::blocking::BlockingSettings;
@@ -81,7 +81,7 @@ pub(crate) struct ListMatcher {
 #[derive(Debug)]
 pub(crate) struct ServiceMatcher {
     pub id: String,
-    pub engine: Engine,
+    pub engine: Arc<Engine>,
     /// `Some(schedule)` when globally enabled (`None` = always on);
     /// `None` when compiled only for a client override.
     pub global_schedule: Option<Option<ServiceSchedule>>,
@@ -104,9 +104,10 @@ impl Filter {
         self.with_mut(|guard| *guard = state);
     }
 
-    /// Full classification for the query path at the current local time.
+    /// Full classification for the query path. The local clock is read only
+    /// when a service with a timed schedule actually has to be checked.
     pub(crate) fn evaluate(&self, client: IpAddr, domain: &str, qtype: RecordType) -> Outcome {
-        self.evaluate_at(client, domain, qtype, &Local::now())
+        self.evaluate_with_clock(client, domain, qtype, None)
     }
 
     /// Full classification for the query path with an injectable clock.
@@ -115,6 +116,7 @@ impl Filter {
     /// first, then custom `@@` rules and the global allowlist, then ordinary
     /// custom blocks, then service blocks and lists (including list `@@`
     /// exceptions). Block-action list matches take precedence over track ones.
+    #[cfg(test)]
     pub(crate) fn evaluate_at(
         &self,
         client: IpAddr,
@@ -122,17 +124,33 @@ impl Filter {
         qtype: RecordType,
         now: &DateTime<Local>,
     ) -> Outcome {
+        self.evaluate_with_clock(client, domain, qtype, Some(now))
+    }
+
+    fn evaluate_with_clock(
+        &self,
+        client: IpAddr,
+        domain: &str,
+        qtype: RecordType,
+        now: Option<&DateTime<Local>>,
+    ) -> Outcome {
+        let Some(domain) = normalize(domain) else {
+            return Outcome::Unlisted;
+        };
+        let domain = domain.as_ref();
         let guard = self
             .inner
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = &*guard;
 
-        let rules = state.rules.evaluate(client, domain, qtype);
+        let rules = state.rules.evaluate_normalized(client, domain, qtype);
         if rules == RuleVerdict::ImportantBlock {
             return Outcome::RuleBlocked;
         }
-        if rules == RuleVerdict::Allow || state.allow.classify(domain) == Verdict::Allowed {
+        if rules == RuleVerdict::Allow
+            || state.allow.classify_normalized(domain) == Verdict::Allowed
+        {
             return Outcome::Allowed;
         }
         if rules == RuleVerdict::Block {
@@ -182,7 +200,7 @@ impl FilterState {
             if !applies {
                 continue;
             }
-            match list.engine.classify(domain) {
+            match list.engine.classify_normalized(domain) {
                 Verdict::Allowed => return Outcome::Allowed,
                 Verdict::Blocked => match list.action {
                     ListAction::Block => {
@@ -218,19 +236,33 @@ impl FilterState {
         &self,
         client: IpAddr,
         domain: &str,
-        now: &DateTime<Local>,
+        now: Option<&DateTime<Local>>,
     ) -> Option<String> {
         let overrides = self.client_services.get(&client);
+        let mut local_now: Option<DateTime<Local>> = None;
         for service in &self.services {
-            let active = match overrides {
+            let applies = match overrides {
                 Some(ids) => ids.contains(&service.id),
+                None => service.global_schedule.is_some(),
+            };
+            if !applies || service.engine.classify_normalized(domain) != Verdict::Blocked {
+                continue;
+            }
+            let active = match overrides {
+                Some(_) => true,
                 None => match service.global_schedule {
                     Some(None) => true,
-                    Some(Some(schedule)) => schedule_active(&schedule, now),
+                    Some(Some(schedule)) => {
+                        let clock = match now {
+                            Some(now) => now,
+                            None => local_now.get_or_insert_with(Local::now),
+                        };
+                        schedule_active(&schedule, clock)
+                    }
                     None => false,
                 },
             };
-            if active && service.engine.classify(domain) == Verdict::Blocked {
+            if active {
                 return Some(service.id.clone());
             }
         }

@@ -225,3 +225,36 @@ fn store_persistence_reloads_snapshot_at_startup() {
         let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
     }
 }
+
+#[test]
+fn exact_domain_without_matching_type_does_not_fall_back_to_wildcard() {
+    let rules = vec![
+        rewrite("*.lan", "10.0.0.1", None),
+        rewrite("v6.lan", "fd00::1", None),
+        rewrite("alias.lan", "target.lan", None),
+    ];
+    assert!(matches!(
+        lookup(&rules, "v6.lan", RecordType::A),
+        Some(Lookup::Forward)
+    ));
+    assert!(matches!(
+        lookup(&rules, "alias.lan", RecordType::CNAME),
+        Some(Lookup::Answer(rule)) if rule.answer == "target.lan"
+    ));
+    assert!(matches!(
+        lookup(&rules, "x.lan", RecordType::A),
+        Some(Lookup::Answer(rule)) if rule.answer == "10.0.0.1"
+    ));
+}
+
+#[test]
+fn wildcards_require_a_subdomain_label_boundary() {
+    let rules = vec![rewrite("*.home.lan", "10.0.0.2", None)];
+    for name in ["home.lan", "xhome.lan", "home.lan.evil", "lan"] {
+        assert!(lookup(&rules, name, RecordType::A).is_none(), "{name}");
+    }
+    assert!(matches!(
+        lookup(&rules, "a.b.home.lan", RecordType::A),
+        Some(Lookup::Answer(rule)) if rule.answer == "10.0.0.2"
+    ));
+}
