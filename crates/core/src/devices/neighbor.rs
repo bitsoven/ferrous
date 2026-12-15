@@ -7,11 +7,53 @@
 
 use super::types::Neighbor;
 
+#[cfg(any(target_os = "linux", test))]
+use crate::devices::types::normalize_mac;
+
+/// Parses `/proc/net/arp` for the fallback path (IPv4 only). Used when the
+/// netlink socket is unavailable, e.g. a service sandbox without AF_NETLINK.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn parse_arp_table(text: &str) -> Vec<Neighbor> {
+    let mut neighbors = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(ip), Some(_hw_type), Some(flags), Some(hw_address), Some(_mask), Some(device)) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        let digits = flags
+            .strip_prefix("0x")
+            .or_else(|| flags.strip_prefix("0X"))
+            .unwrap_or(flags);
+        let Ok(flags) = u32::from_str_radix(digits, 16) else {
+            continue;
+        };
+        let mac = normalize_mac(hw_address).filter(|mac| mac != "00:00:00:00:00:00");
+        neighbors.push(Neighbor {
+            ip,
+            mac,
+            interface: Some(device.to_string()),
+            online: flags & 0x2 != 0,
+        });
+    }
+    neighbors
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::collections::HashMap;
     use std::io::ErrorKind;
     use std::net::IpAddr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use netlink_packet_core::{NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload};
@@ -26,13 +68,24 @@ mod linux {
 
     const RECV_TIMEOUT: Duration = Duration::from_secs(1);
     const RECV_BUFFER: usize = 32 * 1024;
+    static FALLBACK_WARNED: AtomicBool = AtomicBool::new(false);
 
     pub(super) fn neighbors() -> Vec<Neighbor> {
         match dump() {
             Ok(neighbors) => neighbors,
             Err(err) => {
-                tracing::warn!(error = %err, "neighbor table dump failed");
-                Vec::new()
+                let first = !FALLBACK_WARNED.swap(true, Ordering::Relaxed);
+                let fallback = std::fs::read_to_string("/proc/net/arp")
+                    .map(|text| super::parse_arp_table(&text))
+                    .unwrap_or_default();
+                if first {
+                    tracing::warn!(
+                        error = %err,
+                        fallback_entries = fallback.len(),
+                        "neighbor table dump failed; using /proc/net/arp IPv4 fallback"
+                    );
+                }
+                fallback
             }
         }
     }
@@ -165,5 +218,47 @@ pub fn neighbors() -> Vec<Neighbor> {
     #[cfg(not(target_os = "linux"))]
     {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_net_arp_and_flags() {
+        let table = "\
+IP address       HW type     Flags       HW address            Mask     Device
+192.168.1.10     0x1         0x2         AA:BB:CC:DD:EE:0F     *        eth0
+192.168.1.11     0x1         0x0         00:00:00:00:00:00     *        wlan0
+192.168.1.12     0x1         0x6         AA:BB:CC:DD:EE:10     *        eth0
+not a neighbor line
+192.168.1.13     0x1         0x2         not-a-mac             *        eth0
+";
+        let neighbors = parse_arp_table(table);
+        assert_eq!(neighbors.len(), 4);
+        assert_eq!(
+            neighbors[0].ip,
+            "192.168.1.10".parse::<std::net::IpAddr>().expect("ip")
+        );
+        assert_eq!(neighbors[0].mac.as_deref(), Some("aa:bb:cc:dd:ee:0f"));
+        assert_eq!(neighbors[0].interface.as_deref(), Some("eth0"));
+        assert!(neighbors[0].online);
+        assert_eq!(neighbors[1].mac, None);
+        assert!(!neighbors[1].online);
+        // Complete + permanent (0x6) still counts as online.
+        assert!(neighbors[2].online);
+        assert_eq!(neighbors[2].mac.as_deref(), Some("aa:bb:cc:dd:ee:10"));
+        // Invalid MAC is dropped, the IP entry remains.
+        assert_eq!(neighbors[3].mac, None);
+        assert!(neighbors[3].online);
+    }
+
+    #[test]
+    fn empty_or_header_only_arp_table_yields_nothing() {
+        assert!(parse_arp_table("").is_empty());
+        let header =
+            "IP address       HW type     Flags       HW address            Mask     Device\n";
+        assert!(parse_arp_table(header).is_empty());
     }
 }

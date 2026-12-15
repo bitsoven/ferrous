@@ -56,6 +56,9 @@ truncation.
   hostname, connection, online state, 24h queries and a guessed device type;
   labels and type overrides persist in the state DB. No active scanning and no
   PTR lookups; on non-Linux hosts only the non-neighbor sources contribute.
+  If the netlink socket is unavailable (for example a sandbox without
+  `AF_NETLINK`), discovery falls back to `/proc/net/arp` (IPv4 only) and logs
+  once; the shipped systemd unit allows `AF_NETLINK`.
 
 **Guardian Mode**
 - lists carry a `category` and an `action`: `block` lists block matches, `track`

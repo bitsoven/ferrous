@@ -213,8 +213,14 @@ if [ -f "$tmp/unpacked/update.sh" ]; then
 fi
 
 if [ -f /etc/systemd/system/ferrous.service ] && [ "$PREFIX" = "/usr/local" ] && have systemctl; then
+  # Release units carry policy updates (e.g. AF_NETLINK for device discovery).
+  if [ -f "$tmp/unpacked/ferrous.service" ]; then
+    cp "$tmp/unpacked/ferrous.service" /etc/systemd/system/ferrous.service
+    chmod 0644 /etc/systemd/system/ferrous.service
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
   if systemctl restart ferrous; then
-    echo "==> ferrous service restarted (DNS/API return once lists finish loading)"
+    echo "==> ferrous service restarted"
   else
     echo "ferrous-update: warning: service restart failed; check: journalctl -u ferrous -n 30" >&2
   fi
