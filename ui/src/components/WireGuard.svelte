@@ -368,7 +368,7 @@
     {#snippet actions()}
       <button class="btn" onclick={load} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
-        {loading ? 'Refreshing…' : 'Reload'}
+        {loading ? 'Refreshing…' : 'Refresh'}
       </button>
     {/snippet}
   </PageHeader>
@@ -794,7 +794,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
-    margin-top: 0.85rem;
+    margin-top: 0.7rem;
     min-width: 0;
   }
 

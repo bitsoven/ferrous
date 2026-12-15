@@ -323,15 +323,15 @@
         </div>
       {:else}
         <div class="table-wrap" aria-busy={loading}>
-          <table class="wide" style="min-width: 880px">
+          <table class="wide table-devices">
             <thead>
               <tr>
                 <th>Device</th>
-                <th>Type</th>
-                <th>Network</th>
+                <th class="hide-sm">Type</th>
+                <th class="hide-sm">Network</th>
                 <th>Status</th>
-                <th>MAC / Vendor</th>
-                <th class="num">Queries (24h)</th>
+                <th class="hide-sm">MAC / Vendor</th>
+                <th class="num hide-sm">Queries (24h)</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -371,11 +371,11 @@
                       </div>
                     </div>
                   </td>
-                  <td class="nowrap">
+                  <td class="nowrap hide-sm">
                     <div>{deviceTypeLabel(d.deviceType)}</div>
                     <div class="cell-sub">{d.typeSource === 'user' ? 'Custom' : 'Auto'}</div>
                   </td>
-                  <td class="nowrap">
+                  <td class="nowrap hide-sm">
                     <span class="badge {d.connection === 'wireguard' ? 'badge-info' : 'badge-muted'}">
                       <Icon name={d.connection === 'wireguard' ? 'wireguard' : 'server'} size={11} />
                       {d.connection === 'wireguard' ? 'WireGuard' : 'LAN'}
@@ -396,7 +396,7 @@
                       {/if}
                     </div>
                   </td>
-                  <td>
+                  <td class="hide-sm">
                     {#if d.mac}
                       <div class="mono cell-mono">{d.mac}</div>
                     {:else}
@@ -406,7 +406,7 @@
                       <div class="cell-sub">{d.vendor}</div>
                     {/if}
                   </td>
-                  <td class="num">{fmtInt(d.queries24h)}</td>
+                  <td class="num hide-sm">{fmtInt(d.queries24h)}</td>
                   <td>
                     <div class="cell-actions">
                       <button

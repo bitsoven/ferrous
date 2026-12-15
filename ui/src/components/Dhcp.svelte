@@ -605,7 +605,7 @@
               <tr>
                 <th>MAC</th>
                 <th>IP</th>
-                <th>Hostname</th>
+                <th class="hide-sm">Hostname</th>
                 <th>Expires</th>
               </tr>
             </thead>
@@ -614,7 +614,7 @@
                 <tr>
                   <td class="cell-mono nowrap">{l.mac}</td>
                   <td class="cell-mono nowrap">{l.ip}</td>
-                  <td class="break">{l.hostname || '—'}</td>
+                  <td class="break hide-sm">{l.hostname || '—'}</td>
                   <td>
                     {#if l.static}
                       <div class="expires-cell">
@@ -660,7 +660,7 @@
               <tr>
                 <th>MAC</th>
                 <th>IP</th>
-                <th>Hostname</th>
+                <th class="hide-sm">Hostname</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -676,7 +676,7 @@
                     {/if}
                   </td>
                   <td class="cell-mono nowrap">{s.ip}</td>
-                  <td class="break">{s.hostname || '—'}</td>
+                  <td class="break hide-sm">{s.hostname || '—'}</td>
                   <td>
                     <div class="row action-row">
                       <button
@@ -877,14 +877,14 @@
   .dhcp-form {
     display: flex;
     flex-direction: column;
-    gap: 0.95rem;
+    gap: 0.75rem;
   }
 
   .toggle-row {
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
-    padding: 0.7rem 0.85rem;
+    padding: 0.55rem 0.75rem;
     background: var(--field-bg);
     border: 1px solid var(--border);
     border-radius: 11px;
@@ -910,7 +910,7 @@
   .fields-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.85rem 0.9rem;
+    gap: 0.6rem 0.8rem;
     align-items: start;
   }
 
@@ -1026,6 +1026,15 @@
   @media (max-width: 640px) {
     .fields-grid {
       grid-template-columns: minmax(0, 1fr);
+    }
+
+    .table-wrap table.leases-table,
+    .table-wrap table.statics-table {
+      min-width: 0;
+    }
+
+    .mac-cell {
+      min-width: 0;
     }
 
     .dns-row {

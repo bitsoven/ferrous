@@ -165,7 +165,7 @@
     {#snippet actions()}
       <button class="btn" onclick={load} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
-        {loading ? 'Refreshing…' : 'Reload'}
+        {loading ? 'Refreshing…' : 'Refresh'}
       </button>
     {/snippet}
   </PageHeader>
