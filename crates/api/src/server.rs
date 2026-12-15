@@ -99,10 +99,22 @@ fn api_routes() -> Router<AppState> {
             get(rules::get_blocking).put(rules::put_blocking),
         )
         .route("/api/querylog", get(handlers::get_querylog))
+        .route(
+            "/api/querylog/settings",
+            get(handlers::get_querylog_settings).put(handlers::put_querylog_settings),
+        )
         .route("/api/stats", get(handlers::get_stats))
         .route(
             "/api/guardian",
             get(guardian::get_guardian).patch(guardian::patch_guardian),
+        )
+        .route(
+            "/api/guardian/pause",
+            post(guardian::pause_guardian).delete(guardian::resume_guardian),
+        )
+        .route(
+            "/api/clients/{id}/pause",
+            post(guardian::pause_client).delete(guardian::resume_client),
         )
         .route("/api/clients/{id}/quotas", post(guardian::add_quota))
         .route(

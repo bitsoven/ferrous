@@ -36,6 +36,7 @@ async fn guardian_get_and_patch() {
         body,
         json!({
             "householdPaused": false,
+            "householdPausedUntilUnix": null,
             "alertCategories": ["ads", "adult"],
             "alertWebhookConfigured": true,
         })
@@ -50,12 +51,14 @@ async fn guardian_get_and_patch() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(patched["householdPaused"], true);
+    assert_eq!(patched["householdPausedUntilUnix"], Value::Null);
     assert_eq!(patched["alertCategories"], json!(["ads", "adult"]));
     assert_eq!(patched["alertWebhookConfigured"], true);
 
     let (status, body) = call(&app, Method::GET, "/api/guardian", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["householdPaused"], true);
+    assert_eq!(body["householdPausedUntilUnix"], Value::Null);
 }
 
 #[tokio::test]

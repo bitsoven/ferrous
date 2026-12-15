@@ -84,11 +84,13 @@ pub(crate) fn day_info(now: i64) -> Option<DayInfo> {
 struct ClientGuard {
     id: i64,
     paused: bool,
+    paused_until: Option<i64>,
 }
 
 #[derive(Debug, Default)]
 struct PolicyState {
     household_paused: bool,
+    household_paused_until: Option<i64>,
     clients: HashMap<IpAddr, ClientGuard>,
     quotas: Vec<QuotaRow>,
 }
@@ -198,6 +200,7 @@ impl Guardian {
     /// Re-reads pause flags, client IPs and quotas from the store.
     pub(crate) fn reload(&self) -> Result<()> {
         let household_paused = self.store.household_paused()?;
+        let household_paused_until = self.store.household_paused_until()?;
         let quotas = self.store.quotas()?;
         let mut clients = HashMap::new();
         for client in self.store.clients()? {
@@ -207,6 +210,7 @@ impl Guardian {
                     ClientGuard {
                         id: client.id,
                         paused: client.paused,
+                        paused_until: client.paused_until,
                     },
                 );
             }
@@ -217,27 +221,11 @@ impl Guardian {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *guard = PolicyState {
             household_paused,
+            household_paused_until,
             clients,
             quotas,
         };
         Ok(())
-    }
-
-    /// "Block everything": household pause trumps per-client pause, and both
-    /// run before list evaluation (even allowlisted domains are cut).
-    pub(crate) fn pause_reason(&self, ip: IpAddr) -> Option<&'static str> {
-        let state = self
-            .state
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.household_paused {
-            return Some("household_paused");
-        }
-        state
-            .clients
-            .get(&ip)
-            .filter(|client| client.paused)
-            .map(|_| "paused")
     }
 
     /// Returns the log reason (`quota:<category>`) when `category` usage for
@@ -363,11 +351,14 @@ impl Guardian {
     }
 }
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
+
+mod pause;
+pub(crate) use pause::effective_pause;
 
 #[cfg(test)]
 mod tests;

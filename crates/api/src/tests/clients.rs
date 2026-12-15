@@ -1,5 +1,5 @@
 use axum::http::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{call, test_app};
 
@@ -18,6 +18,7 @@ async fn clients_crud_roundtrip() {
             "enabled": true,
             "listIds": [1],
             "paused": false,
+            "pausedUntilUnix": null,
             "servicesOverride": false,
             "serviceIds": [],
             "quotas": [{
@@ -43,6 +44,7 @@ async fn clients_crud_roundtrip() {
     assert_eq!(created["enabled"], true);
     assert_eq!(created["listIds"], json!([1]));
     assert_eq!(created["paused"], false);
+    assert_eq!(created["pausedUntilUnix"], Value::Null);
     assert_eq!(created["servicesOverride"], false);
     assert_eq!(created["serviceIds"], json!([]));
     assert_eq!(created["quotas"], json!([]));
@@ -65,6 +67,7 @@ async fn clients_crud_roundtrip() {
     assert_eq!(patched["enabled"], false);
     assert_eq!(patched["listIds"], json!([1, 2]));
     assert_eq!(patched["paused"], true);
+    assert_eq!(patched["pausedUntilUnix"], Value::Null);
     assert_eq!(patched["servicesOverride"], false);
     assert_eq!(patched["serviceIds"], json!([]));
 

@@ -93,8 +93,98 @@ async fn stats_aggregate_days_and_tops() {
     assert_eq!(stats.top_blocked[0].key, "ads.example");
     assert_eq!(stats.top_blocked[0].count, 2);
     assert_eq!(stats.top_clients[0].count, 2);
+    assert_eq!(stats.top_queried[0].key, "ads.example");
+    assert_eq!(stats.top_queried[0].count, 2);
+    assert_eq!(
+        stats
+            .top_queried
+            .iter()
+            .find(|item| item.key == "clean.example")
+            .map(|item| item.count),
+        Some(1)
+    );
 
     let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn search_matches_domain_client_and_reason_with_escaped_wildcards() {
+    let path = temp_db("search");
+    let log = QueryLog::start(&path, 7).expect("start");
+    let now = now();
+    log.log(entry(now - 50, "ads.example", true, "192.0.2.1"));
+    log.log(entry(now - 40, "news.example", false, "192.0.2.2"));
+    let mut rare = entry(now - 30, "weird_100%.example", false, "192.0.2.3");
+    rare.reason = Some("list:ads".into());
+    log.log(rare);
+    log.shutdown();
+
+    let reader = LogReader::new(&path);
+    let page = |search: &str| {
+        reader
+            .page(&LogFilter {
+                limit: 10,
+                search: Some(search.to_string()),
+                ..LogFilter::default()
+            })
+            .expect("search page")
+    };
+
+    let (total, rows) = page("ADS.EXAMPLE");
+    assert_eq!(total, 1, "case-insensitive domain match");
+    assert_eq!(rows[0].name, "ads.example");
+
+    let (total, rows) = page("192.0.2.2");
+    assert_eq!(total, 1, "client IP match");
+    assert_eq!(rows[0].name, "news.example");
+
+    let (total, rows) = page("list:ads");
+    assert_eq!(total, 1, "reason match");
+    assert_eq!(rows[0].name, "weird_100%.example");
+
+    // `%` and `_` are literal, not SQL wildcards.
+    let (total, rows) = page("_100%");
+    assert_eq!(total, 1);
+    assert_eq!(rows[0].name, "weird_100%.example");
+    assert_eq!(
+        page("%").0,
+        1,
+        "bare percent only matches the literal percent"
+    );
+    assert_eq!(
+        page("_").0,
+        1,
+        "underscore only matches the literal underscore"
+    );
+    assert_eq!(page("nomatch").0, 0);
+    // Total is the filtered count while limit/offset paginate the matches.
+    let (total, rows) = reader
+        .page(&LogFilter {
+            limit: 1,
+            offset: 1,
+            search: Some("example".into()),
+            ..LogFilter::default()
+        })
+        .expect("paged search");
+    assert_eq!(total, 3);
+    assert_eq!(rows.len(), 1);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn client_masking_hides_host_bits_and_handles_bad_input() {
+    assert_eq!(mask_client("192.168.1.42"), "192.168.1.0");
+    assert_eq!(mask_client("10.0.0.255"), "10.0.0.0");
+    assert_eq!(
+        mask_client("2001:db8:1:2:3:4:5:6"),
+        "2001:db8:1:2::",
+        "IPv6 keeps the /64 prefix"
+    );
+    assert_eq!(mask_client("2001:db8::1"), "2001:db8::");
+    assert_eq!(mask_client("::ffff:192.168.1.42"), "192.168.1.0");
+    assert_eq!(mask_client("not-an-ip"), "unknown");
+    assert_eq!(mask_client(""), "unknown");
 }
 
 #[test]

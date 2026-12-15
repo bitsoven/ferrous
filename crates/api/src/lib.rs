@@ -13,6 +13,7 @@ mod rules;
 mod safety;
 mod server;
 mod session;
+mod validation;
 mod wireguard;
 
 #[cfg(test)]
@@ -28,12 +29,16 @@ pub use dto::{
     DEVICE_TYPES, DayStat, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
     DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, EnabledService, GuardianPatch,
     GuardianView, ListPatch, ListView, LoginRequest, NewClient, NewList, NewQuota, NewRewrite,
-    NewRule, NewTimeRequest, NewWireguardPeer, PasswordChange, PresetView, QueryEntry,
-    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
-    RuleView, SafetyUpdate, SafetyView, ServiceSchedule, ServiceView, ServicesUpdate,
-    SessionResponse, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    NewRule, NewTimeRequest, NewWireguardPeer, PasswordChange, PauseRequest, PresetView,
+    QueryEntry, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RewritePatch,
+    RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceSchedule, ServiceView,
+    ServicesUpdate, SessionResponse, SessionView, StatsQuery, StatsView, StatusView,
+    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
+    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};
+pub use validation::{
+    MAX_PAUSE_MINUTES, MAX_RETENTION_DAYS, MAX_SEARCH_CHARS, MIN_PAUSE_MINUTES, MIN_RETENTION_DAYS,
+    normalize_search, validate_pause_minutes, validate_query_log_settings,
+};

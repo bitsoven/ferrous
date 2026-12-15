@@ -4,17 +4,19 @@ use std::net::IpAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferrous_api::{
-    ApiError, GuardianPatch, GuardianView, NewQuota, NewTimeRequest, QuotaPatch, QuotaView,
-    TimeRequestQuery, TimeRequestView,
+    ApiError, ClientView, GuardianPatch, GuardianView, NewQuota, NewTimeRequest, PauseRequest,
+    QuotaPatch, QuotaView, TimeRequestQuery, TimeRequestView, validate_pause_minutes,
 };
 
-use super::{ApiBackend, api};
+use super::{ApiBackend, api, views::client_view};
+use crate::guardian::effective_pause;
 use crate::guardian_store::{QuotaRow, TimeRequestRow};
 
 impl ApiBackend {
     pub(super) async fn guardian_api(&self) -> Result<GuardianView, ApiError> {
-        let household_paused = self.store.household_paused().map_err(api)?;
-        Ok(self.guardian_view(household_paused))
+        let paused = self.store.household_paused().map_err(api)?;
+        let until = self.store.household_paused_until().map_err(api)?;
+        Ok(self.guardian_view(paused, until))
     }
 
     pub(super) async fn set_guardian_api(
@@ -25,7 +27,52 @@ impl ApiBackend {
             .set_household_paused(patch.household_paused)
             .map_err(api)?;
         self.guardian.reload().map_err(api)?;
-        Ok(self.guardian_view(patch.household_paused))
+        Ok(self.guardian_view(patch.household_paused, None))
+    }
+
+    pub(super) async fn pause_guardian_api(
+        &self,
+        pause: PauseRequest,
+    ) -> Result<GuardianView, ApiError> {
+        validate_pause_minutes(pause.minutes)?;
+        let until = unix_now().saturating_add(i64::from(pause.minutes) * 60);
+        self.store.set_household_paused_until(until).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
+        Ok(self.guardian_view(true, Some(until)))
+    }
+
+    pub(super) async fn resume_guardian_api(&self) -> Result<GuardianView, ApiError> {
+        self.store.set_household_paused(false).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
+        Ok(self.guardian_view(false, None))
+    }
+
+    pub(super) async fn pause_client_api(
+        &self,
+        id: i64,
+        pause: PauseRequest,
+    ) -> Result<ClientView, ApiError> {
+        validate_pause_minutes(pause.minutes)?;
+        let until = unix_now().saturating_add(i64::from(pause.minutes) * 60);
+        self.store.pause_client_until(id, until).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
+        self.client_view_by_id(id).await
+    }
+
+    pub(super) async fn resume_client_api(&self, id: i64) -> Result<ClientView, ApiError> {
+        self.store.resume_client(id).map_err(api)?;
+        self.guardian.reload().map_err(api)?;
+        self.client_view_by_id(id).await
+    }
+
+    async fn client_view_by_id(&self, id: i64) -> Result<ClientView, ApiError> {
+        let row = self
+            .store
+            .client(id)
+            .map_err(api)?
+            .ok_or(ApiError::NotFound)?;
+        let quotas = self.store.quotas().map_err(api)?;
+        Ok(client_view(&row, &quotas, unix_now()))
     }
 
     pub(super) async fn add_quota_api(
@@ -126,9 +173,12 @@ impl ApiBackend {
 }
 
 impl ApiBackend {
-    fn guardian_view(&self, household_paused: bool) -> GuardianView {
+    fn guardian_view(&self, paused: bool, until: Option<i64>) -> GuardianView {
+        let (household_paused, household_paused_until_unix) =
+            effective_pause(paused, until, unix_now());
         GuardianView {
             household_paused,
+            household_paused_until_unix,
             alert_categories: self.alert_categories.clone(),
             alert_webhook_configured: self.alert_webhook_configured,
         }

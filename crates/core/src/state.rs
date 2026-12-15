@@ -85,6 +85,7 @@ pub struct ClientRow {
     pub ip: IpAddr,
     pub enabled: bool,
     pub paused: bool,
+    pub paused_until: Option<i64>,
     pub list_ids: Vec<i64>,
     pub services_override: bool,
     pub service_ids: Vec<String>,
@@ -119,6 +120,7 @@ impl Store {
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
         dns::migrate(&conn).map_err(sql_error)?;
+        crate::querylog_settings::migrate(&conn).map_err(sql_error)?;
         services::migrate(&conn).map_err(sql_error)?;
         rules::migrate(&conn).map_err(sql_error)?;
         blocking::migrate(&conn).map_err(sql_error)?;

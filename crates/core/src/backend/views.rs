@@ -4,6 +4,7 @@ use ferrous_api::{ApiError, ClientView, CountItem, DayStat, ListView};
 
 use super::ApiBackend;
 use crate::error::Error;
+use crate::guardian::effective_pause;
 use crate::logquery::CountStat;
 use crate::state::{ClientRow, ListRow};
 
@@ -45,13 +46,16 @@ pub(super) fn list_view(row: &ListRow) -> ListView {
 pub(super) fn client_view(
     row: &ClientRow,
     quotas: &[crate::guardian_store::QuotaRow],
+    now: i64,
 ) -> ClientView {
+    let (paused, paused_until_unix) = effective_pause(row.paused, row.paused_until, now);
     ClientView {
         id: row.id,
         name: row.name.clone(),
         ip: row.ip.to_string(),
         enabled: row.enabled,
-        paused: row.paused,
+        paused,
+        paused_until_unix,
         list_ids: row.list_ids.clone(),
         services_override: row.services_override,
         service_ids: if row.services_override {

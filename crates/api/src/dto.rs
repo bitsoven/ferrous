@@ -227,6 +227,7 @@ pub struct ClientView {
     pub enabled: bool,
     pub list_ids: Vec<i64>,
     pub paused: bool,
+    pub paused_until_unix: Option<i64>,
     pub services_override: bool,
     pub service_ids: Vec<String>,
     pub quotas: Vec<QuotaView>,
@@ -256,6 +257,14 @@ pub struct QueryLogQuery {
     pub offset: Option<usize>,
     pub blocked: Option<bool>,
     pub client: Option<String>,
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryLogSettings {
+    pub retention_days: u32,
+    pub anonymize_clients: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +299,7 @@ pub struct StatsQuery {
 pub struct StatsView {
     pub days: Vec<DayStat>,
     pub top_blocked: Vec<CountItem>,
+    pub top_queried: Vec<CountItem>,
     pub top_clients: Vec<CountItem>,
 }
 
@@ -336,6 +346,7 @@ pub struct QuotaPatch {
 #[serde(rename_all = "camelCase")]
 pub struct GuardianView {
     pub household_paused: bool,
+    pub household_paused_until_unix: Option<i64>,
     pub alert_categories: Vec<String>,
     pub alert_webhook_configured: bool,
 }
@@ -344,6 +355,13 @@ pub struct GuardianView {
 #[serde(rename_all = "camelCase")]
 pub struct GuardianPatch {
     pub household_paused: bool,
+}
+
+/// `POST /api/guardian/pause` and `POST /api/clients/{id}/pause` body.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PauseRequest {
+    pub minutes: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
 use crate::{
-    ApiError, CountItem, DayStat, QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView,
+    ApiError, CountItem, DayStat, QueryEntry, QueryLogPage, QueryLogQuery, QueryLogSettings,
+    StatsQuery, StatsView, validate_query_log_settings,
 };
 
 use super::FakeBackend;
@@ -39,10 +40,34 @@ pub(super) fn query_log(
     if let Some(client) = query.client.as_deref() {
         entries.retain(|entry| entry.client == client);
     }
+    if let Some(search) = query.q.as_deref() {
+        let needle = search.to_lowercase();
+        entries.retain(|entry| {
+            entry.name.to_lowercase().contains(&needle)
+                || entry.client.to_lowercase().contains(&needle)
+                || entry
+                    .reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.to_lowercase().contains(&needle))
+        });
+    }
     Ok(QueryLogPage {
         total: entries.len() as u64,
         entries,
     })
+}
+
+pub(super) fn settings_get(backend: &FakeBackend) -> Result<QueryLogSettings, ApiError> {
+    Ok(backend.lock().querylog_settings)
+}
+
+pub(super) fn settings_put(
+    backend: &FakeBackend,
+    settings: QueryLogSettings,
+) -> Result<QueryLogSettings, ApiError> {
+    validate_query_log_settings(&settings)?;
+    backend.lock().querylog_settings = settings;
+    Ok(settings)
 }
 
 pub(super) fn stats(backend: &FakeBackend, query: StatsQuery) -> Result<StatsView, ApiError> {
@@ -61,6 +86,16 @@ pub(super) fn stats(backend: &FakeBackend, query: StatsQuery) -> Result<StatsVie
             key: "ads.example.com".into(),
             count: 7,
         }],
+        top_queried: vec![
+            CountItem {
+                key: "ads.example.com".into(),
+                count: 7,
+            },
+            CountItem {
+                key: "example.org".into(),
+                count: 3,
+            },
+        ],
         top_clients: vec![CountItem {
             key: "192.168.1.10".into(),
             count: 9,

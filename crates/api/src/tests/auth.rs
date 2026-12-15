@@ -163,6 +163,12 @@ async fn every_api_route_requires_token() {
             Some(json!({ "mode": "nxdomain" })),
         ),
         (Method::GET, "/api/querylog", None),
+        (Method::GET, "/api/querylog/settings", None),
+        (
+            Method::PUT,
+            "/api/querylog/settings",
+            Some(json!({ "retentionDays": 7, "anonymizeClients": false })),
+        ),
         (Method::GET, "/api/stats", None),
         (Method::GET, "/api/guardian", None),
         (
@@ -170,6 +176,18 @@ async fn every_api_route_requires_token() {
             "/api/guardian",
             Some(json!({ "householdPaused": true })),
         ),
+        (
+            Method::POST,
+            "/api/guardian/pause",
+            Some(json!({ "minutes": 5 })),
+        ),
+        (Method::DELETE, "/api/guardian/pause", None),
+        (
+            Method::POST,
+            "/api/clients/1/pause",
+            Some(json!({ "minutes": 5 })),
+        ),
+        (Method::DELETE, "/api/clients/1/pause", None),
         (
             Method::POST,
             "/api/clients/1/quotas",

@@ -2,6 +2,7 @@
 //! cache and query log.
 
 use std::net::IpAddr;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -9,7 +10,7 @@ use async_trait::async_trait;
 use ferrous_api::{
     ApiError, Backend, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
     DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, ListPatch, ListView,
-    NewClient, NewList, NewRewrite, QueryEntry, QueryLogPage, QueryLogQuery, RewritePatch,
+    NewClient, NewList, NewRewrite, PauseRequest, QueryLogQuery, QueryLogSettings, RewritePatch,
     RewriteView, SafetyUpdate, SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
@@ -19,19 +20,20 @@ use crate::dhcp::DhcpManager;
 use crate::dns_settings::SharedDns;
 use crate::error::Error;
 use crate::filter::Filter;
-use crate::guardian::Guardian;
+use crate::guardian::{Guardian, unix_now};
 use crate::lists;
-use crate::logquery::{LogFilter, LogReader, Stats};
+use crate::logquery::LogReader;
 use crate::source;
 use crate::state::Store;
 use crate::wg_manager::WireguardManager;
-use views::{api, client_view, count_item, day_stat, list_view};
+use views::{api, client_view, list_view};
 
 mod auth;
 mod devices;
 mod dhcp;
 mod dns;
 mod guardian;
+mod querylog;
 mod rules;
 mod safety;
 mod services;
@@ -42,10 +44,6 @@ mod wireguard;
 const DEFAULT_INTERVAL_HOURS: u64 = 24;
 const DEFAULT_LIST_CATEGORY: &str = "ads";
 const DEFAULT_LIST_ACTION: &str = "block";
-const DEFAULT_LOG_LIMIT: usize = 100;
-const MAX_LOG_LIMIT: usize = 1000;
-const DEFAULT_STATS_DAYS: u32 = 7;
-const MAX_STATS_DAYS: u32 = 365;
 
 pub(crate) struct ApiBackend {
     pub(super) store: Arc<Store>,
@@ -61,6 +59,7 @@ pub(crate) struct ApiBackend {
     pub(super) devices: Arc<Devices>,
     pub(super) dns: SharedDns,
     pub(super) started: Instant,
+    pub(super) querylog_retention: Arc<AtomicU32>,
 }
 
 /// Everything the API backend needs, bundled to keep `new` readable.
@@ -76,6 +75,7 @@ pub(crate) struct ApiBackendDeps {
     pub dhcp: Arc<DhcpManager>,
     pub devices: Arc<Devices>,
     pub dns: SharedDns,
+    pub querylog_retention: Arc<AtomicU32>,
 }
 
 impl ApiBackend {
@@ -94,6 +94,7 @@ impl ApiBackend {
             devices: deps.devices,
             dns: deps.dns,
             started: Instant::now(),
+            querylog_retention: deps.querylog_retention,
         })
     }
 }
@@ -260,12 +261,13 @@ impl Backend for ApiBackend {
 
     async fn clients(&self) -> Result<Vec<ClientView>, ApiError> {
         let quotas = self.store.quotas().map_err(api)?;
+        let now = unix_now();
         Ok(self
             .store
             .clients()
             .map_err(api)?
             .iter()
-            .map(|client| client_view(client, &quotas))
+            .map(|client| client_view(client, &quotas, now))
             .collect())
     }
 
@@ -287,7 +289,7 @@ impl Backend for ApiBackend {
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
         crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
         self.guardian.reload().map_err(api)?;
-        Ok(client_view(&row, &[]))
+        Ok(client_view(&row, &[], unix_now()))
     }
 
     async fn patch_client(&self, id: i64, patch: ClientPatch) -> Result<ClientView, ApiError> {
@@ -309,9 +311,7 @@ impl Backend for ApiBackend {
         {
             self.store.set_client_enabled(id, enabled).map_err(api)?;
         }
-        if let Some(paused) = patch.paused
-            && paused != row.paused
-        {
+        if let Some(paused) = patch.paused {
             self.store.set_client_paused(id, paused).map_err(api)?;
         }
         if let Some(list_ids) = &patch.list_ids {
@@ -327,7 +327,7 @@ impl Backend for ApiBackend {
             .map_err(api)?
             .ok_or(ApiError::NotFound)?;
         let quotas = self.store.quotas().map_err(api)?;
-        Ok(client_view(&updated, &quotas))
+        Ok(client_view(&updated, &quotas, unix_now()))
     }
 
     async fn delete_client(&self, id: i64) -> Result<(), ApiError> {
@@ -338,62 +338,25 @@ impl Backend for ApiBackend {
         Ok(())
     }
 
-    async fn query_log(&self, query: QueryLogQuery) -> Result<QueryLogPage, ApiError> {
-        let Some(reader) = &self.log else {
-            return Ok(QueryLogPage {
-                total: 0,
-                entries: Vec::new(),
-            });
-        };
-        let limit = query
-            .limit
-            .unwrap_or(DEFAULT_LOG_LIMIT)
-            .clamp(1, MAX_LOG_LIMIT);
+    async fn query_log(&self, query: QueryLogQuery) -> Result<ferrous_api::QueryLogPage, ApiError> {
+        self.query_log_api(query).await
+    }
 
-        let (total, rows) = reader
-            .page(&LogFilter {
-                limit,
-                offset: query.offset.unwrap_or(0),
-                blocked_only: query.blocked.unwrap_or(false),
-                client: query.client.filter(|client| !client.is_empty()),
-            })
-            .map_err(api)?;
+    async fn query_log_settings(&self) -> Result<QueryLogSettings, ApiError> {
+        self.query_log_settings_api().await
+    }
 
-        Ok(QueryLogPage {
-            total,
-            entries: rows
-                .into_iter()
-                .map(|row| QueryEntry {
-                    ts: row.ts,
-                    client: row.client,
-                    name: row.name,
-                    qtype: row.qtype,
-                    rcode: row.rcode,
-                    blocked: row.blocked,
-                    latency_us: row.latency_us,
-                    category: row.category,
-                    reason: row.reason,
-                })
-                .collect(),
-        })
+    async fn set_query_log_settings(
+        &self,
+        settings: QueryLogSettings,
+    ) -> Result<QueryLogSettings, ApiError> {
+        self.set_query_log_settings_api(settings).await
     }
 
     async fn stats(&self, query: StatsQuery) -> Result<StatsView, ApiError> {
-        let days = query
-            .days
-            .unwrap_or(DEFAULT_STATS_DAYS)
-            .clamp(1, MAX_STATS_DAYS);
-        let empty = Stats::default();
-        let stats = match &self.log {
-            Some(reader) => reader.stats(days).map_err(api)?,
-            None => empty,
-        };
-        Ok(StatsView {
-            days: stats.days.iter().map(day_stat).collect(),
-            top_blocked: stats.top_blocked.iter().map(count_item).collect(),
-            top_clients: stats.top_clients.iter().map(count_item).collect(),
-        })
+        self.stats_api(query).await
     }
+
     async fn guardian(&self) -> Result<ferrous_api::GuardianView, ApiError> {
         self.guardian_api().await
     }
@@ -403,6 +366,25 @@ impl Backend for ApiBackend {
         patch: ferrous_api::GuardianPatch,
     ) -> Result<ferrous_api::GuardianView, ApiError> {
         self.set_guardian_api(patch).await
+    }
+
+    async fn pause_guardian(
+        &self,
+        pause: PauseRequest,
+    ) -> Result<ferrous_api::GuardianView, ApiError> {
+        self.pause_guardian_api(pause).await
+    }
+
+    async fn resume_guardian(&self) -> Result<ferrous_api::GuardianView, ApiError> {
+        self.resume_guardian_api().await
+    }
+
+    async fn pause_client(&self, id: i64, pause: PauseRequest) -> Result<ClientView, ApiError> {
+        self.pause_client_api(id, pause).await
+    }
+
+    async fn resume_client(&self, id: i64) -> Result<ClientView, ApiError> {
+        self.resume_client_api(id).await
     }
 
     async fn add_quota(

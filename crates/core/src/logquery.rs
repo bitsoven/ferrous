@@ -6,6 +6,7 @@
 //! reopened on the next call. SQLite WAL allows this reader alongside the
 //! writer; the Mutex only serializes our own calls.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -43,6 +44,7 @@ pub struct CountStat {
 pub struct Stats {
     pub days: Vec<DayStat>,
     pub top_blocked: Vec<CountStat>,
+    pub top_queried: Vec<CountStat>,
     pub top_clients: Vec<CountStat>,
 }
 
@@ -60,6 +62,30 @@ pub struct LogFilter {
     pub offset: usize,
     pub blocked_only: bool,
     pub client: Option<String>,
+    /// Case-insensitive substring match on domain, client IP or reason.
+    pub search: Option<String>,
+}
+
+/// Masks a client IP for display when anonymization is enabled: IPv4 keeps its
+/// /24 (`192.168.1.42` -> `192.168.1.0`), IPv6 keeps its /64
+/// (`2001:db8:1:2:3:4:5:6` -> `2001:db8:1:2::`). Unparsable values are replaced
+/// with `unknown` so they never leak through unmasked.
+pub fn mask_client(raw: &str) -> String {
+    let mask_v4 = |ip: Ipv4Addr| {
+        let [a, b, c, _] = ip.octets();
+        Ipv4Addr::new(a, b, c, 0).to_string()
+    };
+    match raw.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => mask_v4(ip),
+        Ok(IpAddr::V6(ip)) => match ip.to_ipv4_mapped() {
+            Some(ip) => mask_v4(ip),
+            None => {
+                let [a, b, c, d, ..] = ip.segments();
+                Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0).to_string()
+            }
+        },
+        Err(_) => "unknown".to_string(),
+    }
 }
 
 pub struct LogReader {
@@ -228,11 +254,13 @@ fn stats_on(conn: &Connection, days: u32) -> Result<Stats> {
         .map_err(map_err)?;
 
     let top_blocked = top(conn, "name", "WHERE blocked = 1 AND ts >= ?1", since)?;
+    let top_queried = top(conn, "name", "WHERE ts >= ?1", since)?;
     let top_clients = top(conn, "client", "WHERE ts >= ?1", since)?;
 
     Ok(Stats {
         days: daily,
         top_blocked,
+        top_queried,
         top_clients,
     })
 }
@@ -266,12 +294,26 @@ fn where_clause(filter: &LogFilter) -> (String, Vec<String>) {
         conditions.push(format!("client = ?{}", args.len() + 1));
         args.push(client.clone());
     }
+    if let Some(search) = &filter.search {
+        let param = args.len() + 1;
+        conditions.push(format!(
+            "(name LIKE ?{param} ESCAPE '\\' OR client LIKE ?{param} ESCAPE '\\' OR COALESCE(reason, '') LIKE ?{param} ESCAPE '\\')"
+        ));
+        args.push(format!("%{}%", escape_like(search)));
+    }
     let clause = if conditions.is_empty() {
         String::new()
     } else {
         format!(" WHERE {}", conditions.join(" AND "))
     };
     (clause, args)
+}
+
+/// Escapes LIKE wildcards so user search text matches literally with `ESCAPE '\'`.
+fn escape_like(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 fn open(path: &Path) -> Result<Connection> {

@@ -25,6 +25,7 @@ mod logquery;
 mod migrate;
 mod presets;
 mod querylog;
+mod querylog_settings;
 mod reply;
 mod rules;
 mod safety;

@@ -11,11 +11,12 @@ use axum::{
 use crate::{
     ApiError,
     dto::{
-        GuardianPatch, GuardianView, NewQuota, NewTimeRequest, QuotaPatch, QuotaView,
-        TimeRequestQuery, TimeRequestView,
+        ClientView, GuardianPatch, GuardianView, NewQuota, NewTimeRequest, PauseRequest,
+        QuotaPatch, QuotaView, TimeRequestQuery, TimeRequestView,
     },
     handlers::invalid,
     server::AppState,
+    validation::validate_pause_minutes,
 };
 
 const QUOTA_MINUTES: RangeInclusive<u32> = 1..=1440;
@@ -55,6 +56,40 @@ pub(crate) async fn patch_guardian(
 ) -> Result<Json<GuardianView>, ApiError> {
     let Json(patch) = payload.map_err(invalid)?;
     Ok(Json(state.backend.set_guardian(patch).await?))
+}
+
+pub(crate) async fn pause_guardian(
+    State(state): State<AppState>,
+    payload: Result<Json<PauseRequest>, JsonRejection>,
+) -> Result<Json<GuardianView>, ApiError> {
+    let Json(pause) = payload.map_err(invalid)?;
+    validate_pause_minutes(pause.minutes)?;
+    Ok(Json(state.backend.pause_guardian(pause).await?))
+}
+
+pub(crate) async fn resume_guardian(
+    State(state): State<AppState>,
+) -> Result<Json<GuardianView>, ApiError> {
+    Ok(Json(state.backend.resume_guardian().await?))
+}
+
+pub(crate) async fn pause_client(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+    payload: Result<Json<PauseRequest>, JsonRejection>,
+) -> Result<Json<ClientView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    let Json(pause) = payload.map_err(invalid)?;
+    validate_pause_minutes(pause.minutes)?;
+    Ok(Json(state.backend.pause_client(id, pause).await?))
+}
+
+pub(crate) async fn resume_client(
+    State(state): State<AppState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<ClientView>, ApiError> {
+    let Path(id) = id.map_err(invalid)?;
+    Ok(Json(state.backend.resume_client(id).await?))
 }
 
 pub(crate) async fn add_quota(

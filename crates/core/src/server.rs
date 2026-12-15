@@ -50,7 +50,11 @@ where
         dns.cache.max_ttl,
     )));
     let shared_dns = dns_settings::shared(&dns)?;
-    let query_log = listeners::start_query_log(&config)?;
+    let querylog_settings = store.querylog_settings(config.query_log_retention_days)?;
+    let querylog_retention = Arc::new(std::sync::atomic::AtomicU32::new(
+        querylog_settings.retention_days,
+    ));
+    let query_log = listeners::start_query_log(&config, Arc::clone(&querylog_retention))?;
     let safety = store.safety();
     let guardian = Arc::new(Guardian::new(
         Arc::clone(&store),
@@ -88,13 +92,16 @@ where
     }
     let admin = listeners::start_api(
         &config,
-        store,
-        filter.clone(),
-        Arc::clone(&cache),
-        Arc::clone(&guardian),
-        Arc::clone(&wireguard),
-        Arc::clone(&dhcp),
-        shared_dns,
+        listeners::ApiDeps {
+            store,
+            filter: filter.clone(),
+            cache: Arc::clone(&cache),
+            guardian: Arc::clone(&guardian),
+            wireguard: Arc::clone(&wireguard),
+            dhcp: Arc::clone(&dhcp),
+            dns: shared_dns,
+            querylog_retention,
+        },
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
 

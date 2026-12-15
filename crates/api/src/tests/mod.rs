@@ -8,6 +8,7 @@ mod error;
 mod fake;
 mod guardian;
 mod lists;
+mod pause;
 mod presets;
 mod query;
 mod rules;
