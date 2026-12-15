@@ -1,0 +1,173 @@
+http:
+  address: 0.0.0.0:3000
+users:
+  - name: admin
+    password: "$2y$10$fakehashfakehashfakehashfakehashfakehashfakehashfakehashfake"
+dns:
+  bind_hosts:
+    - 0.0.0.0
+  port: 53
+  upstream_dns:
+    - 9.9.9.10
+    - "tls://1.1.1.1:853#one.one.one.one"
+    - https://dns.example.test/dns-query
+    - "quic://1.1.1.1:853#one.one.one.one"
+    - "[/internal.example.test/]192.0.2.53"
+  fallback_dns:
+    - 1.0.0.1
+    - "quic://9.9.9.9:853#dns.quad9.net"
+  upstream_mode: parallel
+  cache_size: 4096
+  cache_ttl_min: 30
+  cache_ttl_max: 3600
+  enable_dns_rebinding_protection: true
+  allowed_hostnames:
+    - router.lan
+    - "not a domain"
+  allowed_clients:
+    - 192.168.1.0/24
+    - 192.0.2.77
+    - bogus-client
+  disallowed_clients:
+    - 192.0.2.78
+  disallowed_domains:
+    - tracker.example.test
+    - "bad domain"
+  ratelimit: 25
+  ratelimit_subnet_len_ipv4: 24
+  enable_dnssec: true
+  cache_optimistic: true
+  bootstrap_dns:
+    - 9.9.9.9
+  edns_client_subnet:
+    enabled: true
+    use_custom: false
+    custom_ip: ""
+filters:
+  - enabled: true
+    url: https://lists.example.test/adguard-full.txt
+    name: Full fixture filter
+  - enabled: false
+    url: https://lists.example.test/adguard-disabled.txt
+whitelist_filters:
+  - enabled: true
+    url: https://lists.example.test/allow.txt
+user_rules:
+  - '||ads.example.test^'
+  - '@@||allowed.example.test^'
+  - '||track.example.test^$important'
+  - '||bad.example.test^$removeparam=foo'
+  - '||ads.example.test^'
+  - '! comment line'
+rewrites:
+  - domain: legacy.example.test
+    answer: 192.0.2.10
+dhcp:
+  enabled: true
+  interface_name: eth0
+  local_domain_name: home
+  dhcpv4:
+    gateway_ip: 192.168.1.1
+    subnet_mask: 255.255.255.0
+    range_start: 192.168.1.100
+    range_end: 192.168.1.150
+    lease_duration: 3600
+    options: []
+  dhcpv6:
+    range_start: "2001:db8::100"
+    lease_duration: 86400
+    ra_slaac_only: false
+  v4_dns_servers:
+    - 1.1.1.1
+    - 9.9.9.9
+  static_leases:
+    - mac: "aa:bb:cc:dd:ee:01"
+      ip: 192.168.1.50
+      hostname: printer
+    - mac: "aa:bb:cc:dd:ee:02"
+      ip: 192.168.1.50
+      hostname: duplicate-ip
+    - mac: "zz:zz:zz:zz:zz:zz"
+      ip: 192.168.1.51
+      hostname: bad-mac
+filtering:
+  protection_enabled: true
+  filtering_enabled: true
+  blocking_mode: custom_ip
+  blocking_ipv4: 192.0.2.99
+  blocking_ipv6: 2001:db8::99
+  rewrites:
+    - domain: v4.example.test
+      answer: 192.0.2.11
+    - domain: v6.example.test
+      answer: 2001:db8::11
+    - domain: alias.example.test
+      answer: target.example.test
+    - domain: "*.wild.example.test"
+      answer: 192.0.2.12
+    - domain: bad..example.test
+      answer: 192.0.2.13
+    - domain: v4.example.test
+      answer: 192.0.2.14
+  safe_search:
+    enabled: true
+    bing: false
+    duckduckgo: true
+    ecosia: true
+    google: true
+    pixabay: true
+    yandex: true
+    youtube: true
+  blocked_services:
+    schedule:
+      time_zone: Local
+    ids:
+      - youtube
+      - id: tiktok
+      - not-a-service
+clients:
+  persistent:
+    - name: Laptop
+      ids:
+        - 192.0.2.60
+      blocked_services:
+        schedule:
+          time_zone: UTC
+        ids:
+          - youtube
+          - not-a-client-service
+      use_global_settings: true
+      filtering_enabled: true
+    - name: Phone
+      ids:
+        - "aa:bb:cc:dd:ee:ff"
+        - "192.0.2.61"
+        - "192.0.2.62"
+        - "client-id-phone"
+      tags:
+        - family
+      upstreams:
+        - 1.1.1.1
+      use_global_settings: false
+      filtering_enabled: true
+      parental_enabled: true
+      safe_search:
+        enabled: true
+    - name: Disabled
+      ids:
+        - 192.0.2.63
+      filtering_enabled: false
+      blocked_services: []
+      use_global_blocked_services: false
+querylog:
+  interval: 168h0m0s
+  anonymize_client_ip: true
+  dir_path: /var/log/AdGuardHome/querylog.json
+  enabled: true
+tls:
+  enabled: true
+  private_key: "-----BEGIN PRIVATE KEY-----SECRET"
+  certificate_chain: "SECRETCERT"
+unknown_future_section:
+  nested: [1, 2, 3]
+schema_version: 33

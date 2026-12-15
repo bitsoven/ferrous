@@ -8,10 +8,10 @@ use crate::state::{ClientRow, ListRow};
 
 use super::*;
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(tag: &str) -> Self {
+    pub(crate) fn new(tag: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let unique = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -23,7 +23,7 @@ impl TempDir {
         Self(dir)
     }
 
-    fn join(&self, name: &str) -> PathBuf {
+    pub(crate) fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -34,7 +34,7 @@ impl Drop for TempDir {
     }
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/migration")
         .join(name)
@@ -171,13 +171,21 @@ fn pihole_introspects_adlist_without_comment_column() {
 }
 
 #[test]
-fn adguard_fixture_imports_filters_and_clients() {
+fn adguard_fixture_imports_filters_clients_rules_and_settings() {
     let store = Store::open(None).expect("store");
     let report = import_adguard(&store, &fixture("AdGuardHome.yaml")).expect("import");
     assert_eq!(report.lists_added, 2);
     assert_eq!(report.lists_skipped, 0);
     assert_eq!(report.clients_added, 2);
     assert_eq!(report.clients_skipped, 0);
+    assert_eq!(report.rules_added, 2);
+    assert_eq!(report.rules_skipped, 0);
+    assert_eq!(report.rewrites_added, 0);
+    assert!(report.safe_search_imported);
+    assert!(report.blocking_imported);
+    assert!(report.dns_settings_imported);
+    assert!(report.dhcp_settings_imported);
+    assert!(!report.querylog_settings_imported);
 
     assert_eq!(store.lists().expect("lists").len(), 2);
     assert!(find_list(&store, "AdGuardSDNSFilter").enabled);
@@ -189,29 +197,41 @@ fn adguard_fixture_imports_filters_and_clients() {
     let phone = find_client(&store, "192.0.2.21");
     assert_eq!(phone.name, "Phone");
     assert!(phone.list_ids.is_empty());
+    assert_eq!(store.rules().expect("rules").len(), 2);
+    assert!(!store.safe_search_enabled().expect("safe search"));
+    assert_eq!(
+        store.dns_settings().expect("dns"),
+        Some(
+            r#"{"upstreams":["udp://9.9.9.10:53"],"loadBalance":"sequential","fallbackUpstreams":[],"perDomainUpstreams":[],"privateReverseServers":[],"cache":{"enabled":true,"capacity":10000,"minTtl":0,"maxTtl":0},"enableIpv6":true,"allowedClients":[],"disallowedClients":[],"disallowedDomains":[],"rateLimit":{"enabled":false,"requestsPerSecond":100,"burst":200},"rebindingProtection":{"enabled":false,"allowedDomains":[]}}"#
+                .to_owned()
+        )
+    );
 
     let second = import_adguard(&store, &fixture("AdGuardHome.yaml")).expect("second import");
     assert_eq!(second.lists_added, 0);
     assert_eq!(second.lists_skipped, 2);
     assert_eq!(second.clients_added, 0);
     assert_eq!(second.clients_skipped, 2);
+    assert_eq!(second.rules_added, 0);
+    assert_eq!(second.rules_skipped, 2);
     assert_eq!(store.lists().expect("lists").len(), 2);
     assert_eq!(store.clients().expect("clients").len(), 2);
+    assert_eq!(store.rules().expect("rules").len(), 2);
 }
 
 #[test]
-fn adguard_fixture_warns_about_non_ip_identifiers_and_user_rules() {
+fn adguard_fixture_warns_about_non_ip_identifiers_and_listeners() {
     let store = Store::open(None).expect("store");
     let report = import_adguard(&store, &fixture("AdGuardHome.yaml")).expect("import");
-    assert_eq!(report.warnings.len(), 2);
+    assert_eq!(report.warnings.len(), 3);
     let non_ip = warning(&report.warnings, "non-IP");
     assert!(non_ip.contains("aa:bb:cc:dd:ee:ff") && non_ip.contains('1'));
-    let rules = warning(&report.warnings, "user_rules");
-    assert!(rules.contains('2') && rules.contains("custom filtering rules not imported"));
+    assert!(warning(&report.warnings, "bind_hosts").contains("not imported"));
+    assert!(warning(&report.warnings, "port").contains("not imported"));
 }
 
 #[test]
-fn adguard_warns_for_unrepresentable_settings() {
+fn adguard_maps_rewrites_safe_search_and_warns_for_unrepresentable_settings() {
     let dir = TempDir::new("adguard-extras");
     let yaml = dir.join("AdGuardHome.yaml");
     fs::write(&yaml, ADGUARD_EXTRAS_YAML).expect("write yaml");
@@ -220,11 +240,14 @@ fn adguard_warns_for_unrepresentable_settings() {
     assert_eq!(report.lists_added, 1);
     assert_eq!(report.clients_added, 1);
     assert_eq!(report.clients_skipped, 0);
+    assert_eq!(report.rewrites_added, 2);
+    assert_eq!(report.rewrites_skipped, 0);
+    assert!(report.safe_search_imported);
+    assert!(store.safe_search_enabled().expect("safe search"));
     let client = find_client(&store, "192.0.2.30");
     assert_eq!(client.name, "192.0.2.30");
     assert!(client.list_ids.is_empty());
-    assert!(warning(&report.warnings, "rewrites").contains('2'));
-    assert!(warning(&report.warnings, "safe_search").contains("not imported"));
+    assert_eq!(store.rewrites().expect("rewrites").len(), 2);
     assert!(warning(&report.warnings, "whitelist_filters").contains('1'));
     let non_ip = warning(&report.warnings, "non-IP");
     assert!(
@@ -233,6 +256,8 @@ fn adguard_warns_for_unrepresentable_settings() {
             && non_ip.contains("aa:bb:cc:dd:ee:ff")
     );
     assert!(!report.warnings.iter().any(|w| w.contains("user_rules")));
+    assert!(!report.warnings.iter().any(|w| w.contains("safe_search")));
+    assert!(!report.warnings.iter().any(|w| w.contains("rewrites")));
 }
 
 const ADGUARD_EXTRAS_YAML: &str = r#"
