@@ -84,7 +84,15 @@ async fn devices_api_lists_patches_and_persists_overrides() {
             .expect("list"),
     )
     .await;
-    let device = &devices[0];
+    // Linux CI hosts also report real kernel neighbor entries, so locate the
+    // lease-backed device by key instead of assuming its list position.
+    let device = devices
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|device| device["key"] == "mac:00:1b:63:84:45:e6")
+        })
+        .expect("lease-backed device");
     assert_eq!(device["key"], "mac:00:1b:63:84:45:e6");
     assert_eq!(device["hostname"], "kids-iphone");
     assert_eq!(device["vendor"], "Apple, Inc.");
@@ -137,9 +145,16 @@ async fn devices_api_lists_patches_and_persists_overrides() {
             .expect("list"),
     )
     .await;
-    assert_eq!(devices[0]["label"], "Kid iPhone");
-    assert_eq!(devices[0]["deviceType"], "tablet");
-    assert_eq!(devices[0]["typeSource"], "user");
+    let restored = devices
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|device| device["key"] == "mac:00:1b:63:84:45:e6")
+        })
+        .expect("lease-backed device after restart");
+    assert_eq!(restored["label"], "Kid iPhone");
+    assert_eq!(restored["deviceType"], "tablet");
+    assert_eq!(restored["typeSource"], "user");
 
     let cleared = json_of(
         http.patch(format!("{base}/api/devices/{key}"))

@@ -178,7 +178,9 @@ mod linux {
     }
 
     fn format_mac(bytes: &[u8]) -> Option<String> {
-        if bytes.len() != 6 {
+        // Incomplete/failed neighbor entries carry an all-zero link-layer
+        // address; never use that as a device key (it would merge unrelated IPs).
+        if bytes.len() != 6 || bytes.iter().all(|byte| *byte == 0) {
             return None;
         }
         let joined = bytes
