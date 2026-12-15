@@ -53,6 +53,12 @@ pub(super) fn client_view(
         enabled: row.enabled,
         paused: row.paused,
         list_ids: row.list_ids.clone(),
+        services_override: row.services_override,
+        service_ids: if row.services_override {
+            row.service_ids.clone()
+        } else {
+            Vec::new()
+        },
         quotas: quotas
             .iter()
             .filter(|quota| quota.client_id == row.id)

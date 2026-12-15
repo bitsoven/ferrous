@@ -18,6 +18,8 @@ async fn clients_crud_roundtrip() {
             "enabled": true,
             "listIds": [1],
             "paused": false,
+            "servicesOverride": false,
+            "serviceIds": [],
             "quotas": [{
                 "id": 1,
                 "category": "gaming",
@@ -41,6 +43,8 @@ async fn clients_crud_roundtrip() {
     assert_eq!(created["enabled"], true);
     assert_eq!(created["listIds"], json!([1]));
     assert_eq!(created["paused"], false);
+    assert_eq!(created["servicesOverride"], false);
+    assert_eq!(created["serviceIds"], json!([]));
     assert_eq!(created["quotas"], json!([]));
 
     let (status, patched) = call(
@@ -61,6 +65,8 @@ async fn clients_crud_roundtrip() {
     assert_eq!(patched["enabled"], false);
     assert_eq!(patched["listIds"], json!([1, 2]));
     assert_eq!(patched["paused"], true);
+    assert_eq!(patched["servicesOverride"], false);
+    assert_eq!(patched["serviceIds"], json!([]));
 
     let (status, deleted) = call(&app, Method::DELETE, &format!("/api/clients/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);

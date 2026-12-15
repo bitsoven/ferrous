@@ -46,6 +46,9 @@ truncation.
 - persistent SQLite state for lists and clients; config list settings seed an
   empty database, after which the API is authoritative. Per-client assignment is
   enforced at query time and changes apply immediately.
+- blocked services (`/api/services`): AdGuard Home compatible catalog (~140
+  services) with per-service local-time schedules (weekday masks, same-day and
+  past-midnight windows) and per-client overrides that replace the global set.
 
 **Guardian Mode**
 - lists carry a `category` and an `action`: `block` lists block matches, `track`

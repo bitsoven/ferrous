@@ -6,9 +6,13 @@ use std::{
 use async_trait::async_trait;
 
 pub(crate) mod auth;
+mod fixtures;
 mod guardian;
 mod query;
+mod services;
 mod wireguard;
+
+use fixtures::{seed_client, seed_list, seed_time_request};
 
 use crate::{
     ApiError, Backend, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
@@ -23,6 +27,7 @@ use crate::{
 pub(crate) struct FakeState {
     lists: Vec<ListView>,
     clients: Vec<ClientView>,
+    services: Vec<ServiceView>,
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
@@ -51,6 +56,7 @@ impl FakeBackend {
             state: Mutex::new(FakeState {
                 lists: vec![seed_list()],
                 clients: vec![seed_client()],
+                services: services::seed(),
                 guardian: GuardianView {
                     household_paused: false,
                     alert_categories: vec!["ads".into(), "adult".into()],
@@ -104,55 +110,6 @@ impl FakeBackend {
     }
 }
 
-fn seed_list() -> ListView {
-    ListView {
-        id: 1,
-        url: "https://example.com/hosts.txt".into(),
-        format: "hosts".into(),
-        category: "ads".into(),
-        action: "block".into(),
-        interval_hours: 24,
-        enabled: true,
-        blocked_rules: 1000,
-        allowed_rules: 5,
-        skipped: 1,
-        bad_regex: 0,
-        last_error: None,
-        updated_unix: Some(1_700_000_000),
-    }
-}
-
-fn seed_client() -> ClientView {
-    ClientView {
-        id: 1,
-        name: "laptop".into(),
-        ip: "192.168.1.10".into(),
-        enabled: true,
-        list_ids: vec![1],
-        paused: false,
-        quotas: vec![QuotaView {
-            id: 1,
-            category: "gaming".into(),
-            minutes: 60,
-            days_mask: 31,
-        }],
-    }
-}
-
-fn seed_time_request(id: i64, status: &str, decided_unix: Option<i64>) -> TimeRequestView {
-    TimeRequestView {
-        id,
-        client_id: 1,
-        client_name: "laptop".into(),
-        client_ip: "192.168.1.10".into(),
-        category: "gaming".into(),
-        minutes: 30,
-        status: status.into(),
-        created_unix: 1_700_000_000,
-        decided_unix,
-    }
-}
-
 fn alloc_id(state: &mut FakeState) -> i64 {
     state.next_id += 1;
     state.next_id
@@ -198,17 +155,17 @@ impl Backend for FakeBackend {
         Err(ApiError::NotFound)
     }
     async fn services(&self) -> Result<Vec<ServiceView>, ApiError> {
-        Ok(Vec::new())
+        services::list(self)
     }
-    async fn set_services(&self, _update: ServicesUpdate) -> Result<Vec<ServiceView>, ApiError> {
-        Ok(Vec::new())
+    async fn set_services(&self, update: ServicesUpdate) -> Result<Vec<ServiceView>, ApiError> {
+        services::set(self, update)
     }
     async fn set_client_services(
         &self,
-        _client_id: i64,
-        _update: ClientServicesUpdate,
+        client_id: i64,
+        update: ClientServicesUpdate,
     ) -> Result<ClientView, ApiError> {
-        Err(ApiError::NotFound)
+        services::set_client(self, client_id, update)
     }
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {
         Ok(self.lock().lists.clone())
@@ -299,6 +256,8 @@ impl Backend for FakeBackend {
             enabled: true,
             list_ids: new.list_ids,
             paused: false,
+            services_override: false,
+            service_ids: Vec::new(),
             quotas: Vec::new(),
         };
         state.clients.push(view.clone());

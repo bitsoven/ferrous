@@ -11,6 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 
 mod clients;
+mod services;
+
+pub use services::ServiceBlockRow;
 
 use crate::error::{Error, Result};
 
@@ -72,6 +75,8 @@ pub struct ClientRow {
     pub enabled: bool,
     pub paused: bool,
     pub list_ids: Vec<i64>,
+    pub services_override: bool,
+    pub service_ids: Vec<String>,
 }
 
 /// A subscription derived from config, used to seed an empty database.
@@ -98,6 +103,7 @@ impl Store {
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL;{SCHEMA}"))
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
+        services::migrate(&conn).map_err(sql_error)?;
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
         Ok(Self {

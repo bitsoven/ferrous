@@ -12,10 +12,12 @@ impl Store {
     // ----------------------------------------------------------- clients ----
 
     pub fn clients(&self) -> Result<Vec<ClientRow>> {
-        let base: Vec<(i64, String, String, bool, bool)> = {
+        let base: Vec<(i64, String, String, bool, bool, bool)> = {
             let conn = self.conn();
             let mut statement = conn
-                .prepare("SELECT id, name, ip, enabled, paused FROM clients ORDER BY id")
+                .prepare(
+                    "SELECT id, name, ip, enabled, paused, services_override FROM clients ORDER BY id",
+                )
                 .map_err(sql_error)?;
             statement
                 .query_map([], |row| {
@@ -25,6 +27,7 @@ impl Store {
                         row.get(2)?,
                         row.get::<_, i64>(3)? != 0,
                         row.get::<_, i64>(4)? != 0,
+                        row.get::<_, i64>(5)? != 0,
                     ))
                 })
                 .map_err(sql_error)?
@@ -33,10 +36,15 @@ impl Store {
         };
 
         base.into_iter()
-            .map(|(id, name, ip_text, enabled, paused)| {
+            .map(|(id, name, ip_text, enabled, paused, services_override)| {
                 let ip = ip_text
                     .parse::<IpAddr>()
                     .map_err(|_| Error::State(format!("client {id} has invalid IP `{ip_text}`")))?;
+                let service_ids = if services_override {
+                    self.client_service_ids(id)?
+                } else {
+                    Vec::new()
+                };
                 Ok(ClientRow {
                     id,
                     name,
@@ -44,6 +52,8 @@ impl Store {
                     enabled,
                     paused,
                     list_ids: self.client_list_ids(id)?,
+                    services_override,
+                    service_ids,
                 })
             })
             .collect()

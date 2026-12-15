@@ -21,6 +21,7 @@ mod migrate;
 mod querylog;
 mod reply;
 mod server;
+mod services;
 mod source;
 mod state;
 mod tls;

@@ -170,6 +170,8 @@ pub struct ClientView {
     pub enabled: bool,
     pub list_ids: Vec<i64>,
     pub paused: bool,
+    pub services_override: bool,
+    pub service_ids: Vec<String>,
     pub quotas: Vec<QuotaView>,
 }
 

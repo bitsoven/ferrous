@@ -48,7 +48,12 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(GUARDIAN_SCHEMA)
 }
 
-fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> rusqlite::Result<()> {
+pub(crate) fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    ddl: &str,
+) -> rusqlite::Result<()> {
     let existing: Vec<String> = {
         let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
         statement

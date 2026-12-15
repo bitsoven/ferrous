@@ -5,11 +5,15 @@
 //! lookups (no await), so list reloads can swap matchers without stalling
 //! readers for long.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 
+use chrono::{DateTime, Local};
+use ferrous_api::ServiceSchedule;
 use ferrous_blocklist::{Engine, Verdict};
+
+use crate::services::schedule_active;
 
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
@@ -35,6 +39,10 @@ pub(crate) enum Outcome {
     Tracked {
         category: String,
     },
+    /// An active blocked service matched before list evaluation.
+    ServiceBlocked {
+        service: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +53,12 @@ pub(crate) struct FilterState {
     pub clients: HashMap<IpAddr, Vec<i64>>,
     /// Global allowlist from config; always wins.
     pub allow: Engine,
+    /// Compiled union of globally enabled services and client overrides,
+    /// ordered by service id.
+    pub services: Vec<ServiceMatcher>,
+    /// Enabled clients with a services override, keyed by IP. Present with an
+    /// empty set means "override with no blocked services".
+    pub client_services: HashMap<IpAddr, HashSet<String>>,
 }
 
 #[derive(Debug)]
@@ -53,6 +67,15 @@ pub(crate) struct ListMatcher {
     pub category: String,
     pub action: ListAction,
     pub engine: Engine,
+}
+
+#[derive(Debug)]
+pub(crate) struct ServiceMatcher {
+    pub id: String,
+    pub engine: Engine,
+    /// `Some(schedule)` when globally enabled (`None` = always on);
+    /// `None` when compiled only for a client override.
+    pub global_schedule: Option<Option<ServiceSchedule>>,
 }
 
 impl Filter {
@@ -72,11 +95,22 @@ impl Filter {
         self.with_mut(|guard| *guard = state);
     }
 
-    /// Full classification for the query path (Phase 4).
-    ///
-    /// Block-action matches take precedence over track-action matches; a list's
-    /// `@@` exception or the global allowlist wins over any block.
+    /// Full classification for the query path at the current local time.
     pub(crate) fn evaluate(&self, client: IpAddr, domain: &str) -> Outcome {
+        self.evaluate_at(client, domain, &Local::now())
+    }
+
+    /// Full classification for the query path with an injectable clock.
+    ///
+    /// The global allowlist wins over everything. Active service blocks come
+    /// next, before lists (including list `@@` exceptions). Block-action list
+    /// matches take precedence over track-action matches.
+    pub(crate) fn evaluate_at(
+        &self,
+        client: IpAddr,
+        domain: &str,
+        now: &DateTime<Local>,
+    ) -> Outcome {
         let guard = self
             .inner
             .read()
@@ -85,6 +119,10 @@ impl Filter {
 
         if state.allow.classify(domain) == Verdict::Allowed {
             return Outcome::Allowed;
+        }
+
+        if let Some(service) = state.active_service(client, domain, now) {
+            return Outcome::ServiceBlocked { service };
         }
 
         let assigned = state.clients.get(&client);
@@ -132,13 +170,39 @@ impl Filter {
     pub fn classify(&self, client: IpAddr, domain: &str) -> Verdict {
         match self.evaluate(client, domain) {
             Outcome::Allowed => Verdict::Allowed,
-            Outcome::Blocked { .. } => Verdict::Blocked,
+            Outcome::Blocked { .. } | Outcome::ServiceBlocked { .. } => Verdict::Blocked,
             Outcome::Unlisted | Outcome::Tracked { .. } => Verdict::Unlisted,
         }
     }
 }
 
 impl FilterState {
+    /// Returns the id of the first active service blocking `domain` for
+    /// `client`. Override clients use only their custom set, always on;
+    /// other clients use the global set at its local-time schedules.
+    fn active_service(
+        &self,
+        client: IpAddr,
+        domain: &str,
+        now: &DateTime<Local>,
+    ) -> Option<String> {
+        let overrides = self.client_services.get(&client);
+        for service in &self.services {
+            let active = match overrides {
+                Some(ids) => ids.contains(&service.id),
+                None => match service.global_schedule {
+                    Some(None) => true,
+                    Some(Some(schedule)) => schedule_active(&schedule, now),
+                    None => false,
+                },
+            };
+            if active && service.engine.classify(domain) == Verdict::Blocked {
+                return Some(service.id.clone());
+            }
+        }
+        None
+    }
+
     /// Adds or replaces the matcher for a list (new list, refresh, enable).
     pub(crate) fn set_list(&mut self, matcher: ListMatcher) {
         match self.lists.iter_mut().find(|list| list.id == matcher.id) {
@@ -167,143 +231,4 @@ impl FilterState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use ferrous_blocklist::Format;
-
-    fn engine(rules: &str) -> Engine {
-        let mut engine = Engine::new();
-        engine.load(Format::AdblockPlus, rules);
-        engine
-    }
-
-    fn block_list(id: i64, category: &str, rules: &str) -> ListMatcher {
-        ListMatcher {
-            id,
-            category: category.to_string(),
-            action: ListAction::Block,
-            engine: engine(rules),
-        }
-    }
-
-    fn track_list(id: i64, category: &str, rules: &str) -> ListMatcher {
-        ListMatcher {
-            id,
-            category: category.to_string(),
-            action: ListAction::Track,
-            engine: engine(rules),
-        }
-    }
-
-    fn state() -> FilterState {
-        let mut allow = Engine::new();
-        allow.add_allow_pattern("trusted.example");
-        FilterState {
-            lists: vec![
-                block_list(1, "ads", "||ads.example^\n@@||ok.ads.example^\n"),
-                block_list(2, "tracker", "||tracker.example^\n"),
-                track_list(3, "social", "||social.example^\n"),
-            ],
-            clients: HashMap::from([("192.0.2.10".parse().expect("ip"), vec![2])]),
-            allow,
-        }
-    }
-
-    fn filter(state: FilterState) -> Filter {
-        let filter = Filter::new();
-        filter.replace(state);
-        filter
-    }
-
-    #[test]
-    fn unknown_clients_use_every_enabled_list() {
-        let filter = filter(state());
-        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
-
-        assert_eq!(filter.classify(ip, "ads.example"), Verdict::Blocked);
-        assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Blocked);
-        assert_eq!(filter.classify(ip, "clean.example"), Verdict::Unlisted);
-    }
-
-    #[test]
-    fn assigned_clients_only_use_their_lists() {
-        let filter = filter(state());
-        let ip: IpAddr = "192.0.2.10".parse().expect("ip");
-
-        assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Blocked);
-        assert_eq!(
-            filter.classify(ip, "ads.example"),
-            Verdict::Unlisted,
-            "list 1 is not assigned to this client"
-        );
-    }
-
-    #[test]
-    fn global_allowlist_and_list_exceptions_win() {
-        let filter = filter(state());
-        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
-
-        assert_eq!(filter.classify(ip, "x.trusted.example"), Verdict::Allowed);
-        assert_eq!(
-            filter.classify(ip, "ok.ads.example"),
-            Verdict::Allowed,
-            "the list's @@ exception must override its block"
-        );
-    }
-
-    #[test]
-    fn list_mutations_change_classification() {
-        let filter = filter(state());
-        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
-
-        filter.with_mut(|state| state.remove_list(2));
-        assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Unlisted);
-
-        filter.with_mut(|state| state.set_list(block_list(4, "tracker", "||tracker.example^\n")));
-        assert_eq!(filter.classify(ip, "tracker.example"), Verdict::Blocked);
-
-        filter.with_mut(|state| state.set_clients(HashMap::new()));
-        let assigned: IpAddr = "192.0.2.10".parse().expect("ip");
-        assert_eq!(
-            filter.classify(assigned, "ads.example"),
-            Verdict::Blocked,
-            "clearing scopes puts the client back on all lists"
-        );
-    }
-
-    #[test]
-    fn track_lists_classify_without_blocking() {
-        let filter = filter(state());
-        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
-
-        assert_eq!(
-            filter.evaluate(ip, "social.example"),
-            Outcome::Tracked {
-                category: "social".into()
-            }
-        );
-        assert_eq!(
-            filter.classify(ip, "social.example"),
-            Verdict::Unlisted,
-            "track lists never block on their own"
-        );
-    }
-
-    #[test]
-    fn block_action_wins_over_track_for_the_same_domain() {
-        let mut state = state();
-        state
-            .lists
-            .push(track_list(5, "ads", "||tracker.example^\n"));
-        let filter = filter(state);
-        let ip: IpAddr = "192.0.2.99".parse().expect("ip");
-
-        assert_eq!(
-            filter.evaluate(ip, "tracker.example"),
-            Outcome::Blocked {
-                category: Some("tracker".into())
-            }
-        );
-    }
-}
+mod tests;

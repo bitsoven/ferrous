@@ -108,7 +108,16 @@ async fn load_all(client: &reqwest::Client, store: &Store, filter: &Filter, allo
         lists: Vec::new(),
         clients: store.client_scopes().unwrap_or_default(),
         allow: source::build_allowlist(allowlist),
+        ..FilterState::default()
     };
+    // Compile enabled services and client overrides before serving starts.
+    match crate::services::snapshot(store) {
+        Ok(services) => {
+            state.services = services.matchers;
+            state.client_services = services.client_overrides;
+        }
+        Err(err) => warn!(error = %err, "could not load blocked services"),
+    }
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok((row, Ok((engine, outcome)))) => {

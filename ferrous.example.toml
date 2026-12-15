@@ -66,6 +66,8 @@ cache_capacity = 10000
 # "block" blocks matches; "track" never blocks, it only classifies traffic into
 # its category so per-client quotas can meter it (e.g. a "social" domains list).
 # Quotas, pauses and time requests are managed from the Guardian/Clients tabs.
+# Blocked services (embedded catalog, schedules and per-client overrides) are
+# managed through the API/UI and stored in state_db; no config keys are needed.
 #
 # Webhook for repeated blocked attempts in alert_categories and for time-request
 # notifications (parents' push endpoint).

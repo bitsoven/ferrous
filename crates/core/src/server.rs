@@ -317,6 +317,10 @@ impl Forwarder {
                     LogFields::blocked(reason, category),
                 )
             }
+            Outcome::ServiceBlocked { service } => (
+                send_blocked(request, response_handle).await,
+                LogFields::blocked(format!("service:{service}"), Some("service".to_string())),
+            ),
             Outcome::Tracked { category } => {
                 if let Some(reason) = self.guardian.quota_block(client, &category, unix_now()) {
                     (

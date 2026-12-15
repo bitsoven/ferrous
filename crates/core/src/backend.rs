@@ -256,6 +256,7 @@ impl Backend for ApiBackend {
             .insert_client(name, ip, &new.list_ids)
             .map_err(api)?;
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
+        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
         self.guardian.reload().map_err(api)?;
         Ok(client_view(&row, &[]))
     }
@@ -288,6 +289,7 @@ impl Backend for ApiBackend {
             self.store.set_client_lists(id, list_ids).map_err(api)?;
         }
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
+        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
         self.guardian.reload().map_err(api)?;
 
         let updated = self
@@ -302,6 +304,7 @@ impl Backend for ApiBackend {
     async fn delete_client(&self, id: i64) -> Result<(), ApiError> {
         self.store.delete_client(id).map_err(api)?;
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
+        crate::services::sync_filter(&self.store, &self.filter).map_err(api)?;
         self.guardian.reload().map_err(api)?;
         Ok(())
     }
