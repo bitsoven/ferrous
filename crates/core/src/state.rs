@@ -5,7 +5,7 @@
 //! layer is rebuilt from it.
 
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
@@ -93,6 +93,8 @@ pub struct SeedList {
 
 pub struct Store {
     pub(crate) conn: Mutex<Connection>,
+    /// Directory for compiled-list snapshots, when the store is file-backed.
+    cache_dir: Option<PathBuf>,
 }
 
 impl Store {
@@ -109,9 +111,20 @@ impl Store {
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
         devices::migrate(&conn).map_err(sql_error)?;
+        // `<state_db>.cache/` keeps snapshots next to the database they belong to.
+        let cache_dir = path.map(|path| {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(".cache");
+            PathBuf::from(name)
+        });
         Ok(Self {
             conn: Mutex::new(conn),
+            cache_dir,
         })
+    }
+
+    pub(crate) fn cache_dir(&self) -> Option<&Path> {
+        self.cache_dir.as_deref()
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {

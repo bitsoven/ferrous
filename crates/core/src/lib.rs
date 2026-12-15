@@ -15,6 +15,7 @@ pub mod error;
 mod filter;
 mod guardian;
 mod guardian_store;
+mod list_cache;
 mod listeners;
 mod lists;
 mod logquery;

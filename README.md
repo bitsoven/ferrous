@@ -123,10 +123,19 @@ cargo run --release -- --config ferrous.toml
 dig @127.0.0.1 -p 5300 example.com A
 ```
 
-With `default_lists = true` the three default lists are downloaded at startup
-(failure to fetch one is logged and the rest still load; a failed refresh keeps
-the previous rules). Port 53 needs root or `CAP_NET_BIND_SERVICE`. The example
-uses 5300 because macOS mDNS already owns 5353.
+With `default_lists = true` the three default lists are subscribed on first
+start (failure to fetch one is logged and the rest still load; a failed refresh
+keeps the previous rules). Port 53 needs root or `CAP_NET_BIND_SERVICE`. The
+example uses 5300 because macOS mDNS already owns 5353.
+
+Remote subscriptions never delay startup: DNS and the admin API start
+immediately, while HTTP(S) lists are fetched, parsed off the async runtime and
+installed in the background. Local-file lists load synchronously before the
+listeners bind. After a successful load each remote list's compiled matcher is
+saved to `<state_db>.cache/<list_id>.bin`; on the next start those snapshots are
+restored before binding so filtering is active immediately, and a list is only
+fetched again once its `interval_hours` has elapsed (or when refreshed from the
+UI/API). Delete the cache directory to force a cold load.
 
 The query log is off until `query_log = "/path/queries.db"` is set; inspect it
 with `sqlite3 queries.db 'select ts,name,blocked from queries order by id desc

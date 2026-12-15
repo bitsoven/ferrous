@@ -212,7 +212,7 @@ impl Backend for ApiBackend {
             if enabled {
                 let _ = lists::install_list(&self.http, &self.store, &self.filter, id).await;
             } else {
-                lists::uninstall_list(&self.filter, id);
+                lists::uninstall_list(&self.store, &self.filter, id);
             }
         }
         self.fresh_list(id).await
@@ -220,7 +220,7 @@ impl Backend for ApiBackend {
 
     async fn delete_list(&self, id: i64) -> Result<(), ApiError> {
         self.store.delete_list(id).map_err(api)?;
-        lists::uninstall_list(&self.filter, id);
+        lists::uninstall_list(&self.store, &self.filter, id);
         // Deleting the list cascades client assignments.
         lists::sync_clients(&self.store, &self.filter).map_err(api)?;
         Ok(())
