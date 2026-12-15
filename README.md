@@ -232,6 +232,54 @@ phone's WireGuard config uses `Endpoint = <host>:51820`, the peer key pair, and
 then apply through the tunnel exactly as on the LAN. This is DNS-only mode; a
 full exit node (all traffic) is not implemented.
 
+## Rewrites and Safe Search
+
+DNS rewrites and the Safe Search switch are stored in `state_db` and apply live
+without a restart. Query order is household/client pause, then explicit
+rewrites, then Safe Search, then blocklists/services and the normal
+cache/upstream path. Rewritten queries therefore bypass blocklists and the cache
+(and are never cached), while a paused client still gets the pause answer.
+Rewritten queries are logged with `blocked = false` and reason `rewrite` or
+`safesearch` (category `null`).
+
+Rewrites use these endpoints (all JSON is camelCase):
+
+- `GET /api/rewrites` → `[{ "id": 1, "domain": "nas.home.lan", "answer": "192.168.1.10", "kind": "A", "createdUnix": 1700000000 }]`
+- `POST /api/rewrites` body `{ "domain": "nas.home.lan", "answer": "192.168.1.10", "kind": "A" }`
+  (`kind` is inferred when omitted: IPv4 → `A`, IPv6 → `AAAA`, hostname → `CNAME`;
+  mismatched/invalid input is `400`, duplicate `(domain, kind)` is `409`).
+- `PATCH /api/rewrites/{id}` body `{ "domain"?, "answer"?, "kind"? }`; changing
+  `answer` without `kind` re-infers the kind (`404` for unknown ids).
+- `DELETE /api/rewrites/{id}` → `{ "ok": true }`.
+
+Domains and CNAME targets are normalized to lowercase without a trailing dot.
+A wildcard is only allowed as the leftmost label (`*.home.lan`) and matches one
+or more subdomain labels, never the apex. Exact domains beat wildcards; among
+wildcards the longest suffix wins, with lexicographic order breaking ties. A
+domain may have both `A` and `AAAA` records. Matching address records answer
+the matching query type locally (authoritative `NOERROR`, TTL 60); other query
+types forward normally (for a CNAME rewrite, non-address types still get the
+CNAME). A CNAME rewrite answers `CNAME original → target` and, for `A`/`AAAA`
+queries, resolves the target upstream and appends its address records (TTL from
+upstream). If the target lookup fails or returns no address, the CNAME answer
+alone is returned.
+
+Safe Search is controlled by `GET /api/safety` and `PUT /api/safety` with body
+`{ "safeSearchEnabled": true }` (default `false`). Explicit rewrites take
+precedence over Safe Search. When enabled, supported names answer with a CNAME
+to the safe target plus the resolved target `A`/`AAAA` records (TTL 60 on the
+CNAME; question remains the original name, authoritative `NOERROR`):
+
+| Service | Matched names | Safe target |
+|---------|---------------|-------------|
+| Google | `google.<tld>`, `www.google.<tld>` (one or two TLD labels, e.g. `com`, `co.uk`) | `forcesafesearch.google.com` |
+| Bing | `bing.com`, `www.bing.com` | `strict.bing.com` |
+| DuckDuckGo | `duckduckgo.com`, `www.duckduckgo.com` | `safe.duckduckgo.com` |
+| Yandex | `yandex.<tld>`, `www.yandex.<tld>` (regional domains, e.g. `ru`, `com.tr`) | `family.yandex.com.tr` |
+| YouTube | `youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtubekids.com`, `youtube-nocookie.com`, `youtu.be`, `youtubei.googleapis.com`, `youtube.googleapis.com` (and `www.` variants) | `restrict.youtube.com` |
+| Ecosia | `ecosia.org`, `www.ecosia.org` | `safe.ecosia.org` |
+| Pixabay | `pixabay.com`, `www.pixabay.com` | `safe.pixabay.com` |
+
 ## Check
 
 ```sh

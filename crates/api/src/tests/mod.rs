@@ -9,6 +9,7 @@ mod lists;
 mod presets;
 mod query;
 mod rules;
+mod safety;
 mod server;
 mod services;
 mod session;

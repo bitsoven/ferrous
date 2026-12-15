@@ -13,10 +13,13 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 mod blocking;
 mod clients;
 mod devices;
+mod rewrites;
 mod rules;
+mod safety;
 mod services;
 
 pub use devices::DeviceMeta;
+pub use rewrites::RewriteRow;
 pub use rules::RuleRow;
 pub use services::ServiceBlockRow;
 
@@ -98,6 +101,8 @@ pub struct Store {
     pub(crate) conn: Mutex<Connection>,
     /// Directory for compiled-list snapshots, when the store is file-backed.
     cache_dir: Option<PathBuf>,
+    /// In-memory snapshot of rewrites and the Safe Search switch.
+    pub(crate) safety: std::sync::Arc<crate::safety::Runtime>,
 }
 
 impl Store {
@@ -116,16 +121,21 @@ impl Store {
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
         devices::migrate(&conn).map_err(sql_error)?;
+        rewrites::migrate(&conn).map_err(sql_error)?;
+        safety::migrate(&conn).map_err(sql_error)?;
         // `<state_db>.cache/` keeps snapshots next to the database they belong to.
         let cache_dir = path.map(|path| {
             let mut name = path.as_os_str().to_os_string();
             name.push(".cache");
             PathBuf::from(name)
         });
-        Ok(Self {
+        let store = Self {
             conn: Mutex::new(conn),
             cache_dir,
-        })
+            safety: std::sync::Arc::new(crate::safety::Runtime::default()),
+        };
+        store.safety.reload(&store)?;
+        Ok(store)
     }
 
     pub(crate) fn cache_dir(&self) -> Option<&Path> {
@@ -136,6 +146,11 @@ impl Store {
         self.conn
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Shared hot-path snapshot of rewrites and Safe Search.
+    pub(crate) fn safety(&self) -> std::sync::Arc<crate::safety::Runtime> {
+        std::sync::Arc::clone(&self.safety)
     }
 
     // ------------------------------------------------------------- lists ----

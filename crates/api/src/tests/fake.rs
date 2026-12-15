@@ -11,6 +11,7 @@ mod fixtures;
 mod guardian;
 mod query;
 mod rules;
+mod safety;
 mod services;
 mod wireguard;
 
@@ -19,11 +20,11 @@ use fixtures::{seed_client, seed_list, seed_time_request};
 use crate::{
     ApiError, Backend, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
     DevicePatch, DeviceView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList,
-    NewQuota, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage, QueryLogQuery,
-    QuotaPatch, QuotaView, RulePatch, RuleView, ServiceView, ServicesUpdate, SessionView,
-    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
-    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
-    WireguardView,
+    NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage,
+    QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch, RuleView,
+    SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView,
+    StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
+    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 #[derive(Clone)]
@@ -38,6 +39,8 @@ pub(crate) struct FakeState {
     rules: Vec<RuleView>,
     presets: Vec<PresetView>,
     blocking: BlockingView,
+    rewrites: Vec<RewriteView>,
+    safe_search_enabled: bool,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -83,6 +86,8 @@ impl FakeBackend {
                     ipv4: None,
                     ipv6: None,
                 },
+                rewrites: Vec::new(),
+                safe_search_enabled: false,
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -411,5 +416,23 @@ impl Backend for FakeBackend {
     }
     async fn set_blocking(&self, update: BlockingUpdate) -> Result<BlockingView, ApiError> {
         rules::set_blocking(self, update)
+    }
+    async fn rewrites(&self) -> Result<Vec<RewriteView>, ApiError> {
+        safety::list(self)
+    }
+    async fn add_rewrite(&self, new: NewRewrite) -> Result<RewriteView, ApiError> {
+        safety::add(self, new)
+    }
+    async fn patch_rewrite(&self, id: i64, patch: RewritePatch) -> Result<RewriteView, ApiError> {
+        safety::patch(self, id, patch)
+    }
+    async fn delete_rewrite(&self, id: i64) -> Result<(), ApiError> {
+        safety::delete(self, id)
+    }
+    async fn safety(&self) -> Result<SafetyView, ApiError> {
+        safety::get_settings(self)
+    }
+    async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError> {
+        safety::set_settings(self, update)
     }
 }

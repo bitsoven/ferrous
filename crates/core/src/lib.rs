@@ -25,6 +25,7 @@ mod presets;
 mod querylog;
 mod reply;
 mod rules;
+mod safety;
 mod server;
 mod services;
 mod source;
