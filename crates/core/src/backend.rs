@@ -8,7 +8,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use ferrous_api::{
     ApiError, Backend, ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList,
-    QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView, UpdateView,
+    NewRewrite, QueryEntry, QueryLogPage, QueryLogQuery, RewritePatch, RewriteView, SafetyUpdate,
+    SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
 use crate::cache::Cache;
@@ -26,6 +27,7 @@ use views::{api, client_view, count_item, day_stat, list_view};
 mod auth;
 mod devices;
 mod guardian;
+mod safety;
 mod services;
 mod update;
 mod views;
@@ -476,6 +478,30 @@ impl Backend for ApiBackend {
         update: ferrous_api::WireguardSettingsUpdate,
     ) -> Result<ferrous_api::WireguardView, ApiError> {
         self.update_wireguard_settings_api(update).await
+    }
+
+    async fn rewrites(&self) -> Result<Vec<RewriteView>, ApiError> {
+        self.rewrites_api().await
+    }
+
+    async fn add_rewrite(&self, new: NewRewrite) -> Result<RewriteView, ApiError> {
+        self.add_rewrite_api(new).await
+    }
+
+    async fn patch_rewrite(&self, id: i64, patch: RewritePatch) -> Result<RewriteView, ApiError> {
+        self.patch_rewrite_api(id, patch).await
+    }
+
+    async fn delete_rewrite(&self, id: i64) -> Result<(), ApiError> {
+        self.delete_rewrite_api(id).await
+    }
+
+    async fn safety(&self) -> Result<SafetyView, ApiError> {
+        self.safety_api().await
+    }
+
+    async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError> {
+        self.set_safety_api(update).await
     }
 }
 

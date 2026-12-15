@@ -2,11 +2,12 @@ use async_trait::async_trait;
 
 use crate::{
     ApiError, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
-    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
-    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewRewrite,
+    NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView,
+    RewritePatch, RewriteView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -77,4 +78,10 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError>;
+    async fn rewrites(&self) -> Result<Vec<RewriteView>, ApiError>;
+    async fn add_rewrite(&self, new: NewRewrite) -> Result<RewriteView, ApiError>;
+    async fn patch_rewrite(&self, id: i64, patch: RewritePatch) -> Result<RewriteView, ApiError>;
+    async fn delete_rewrite(&self, id: i64) -> Result<(), ApiError>;
+    async fn safety(&self) -> Result<SafetyView, ApiError>;
+    async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError>;
 }

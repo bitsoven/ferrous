@@ -42,6 +42,7 @@ where
     let filter = lists::start(&config, Arc::clone(&store)).await?;
     let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
     let query_log = listeners::start_query_log(&config)?;
+    let safety = store.safety();
     let guardian = Arc::new(Guardian::new(
         Arc::clone(&store),
         config
@@ -64,6 +65,7 @@ where
         guardian: Arc::clone(&guardian),
         cache: Arc::clone(&cache),
         query_log: query_log.clone(),
+        safety,
     });
     seed_wireguard(&store, &config)?;
     let handler: Arc<dyn crate::wg::DnsResolver> = forwarder.clone();
@@ -142,6 +144,7 @@ pub(crate) struct Forwarder {
     guardian: Arc<Guardian>,
     cache: Arc<Mutex<Cache>>,
     query_log: Option<Arc<QueryLog>>,
+    pub(crate) safety: Arc<crate::safety::Runtime>,
 }
 
 /// What the query log records about a decision.
@@ -166,6 +169,14 @@ impl LogFields {
             blocked: true,
             category,
             reason: Some(reason),
+        }
+    }
+
+    fn rewritten(reason: &'static str) -> Self {
+        Self {
+            blocked: false,
+            category: None,
+            reason: Some(reason.to_string()),
         }
     }
 }
@@ -216,7 +227,7 @@ fn unix_now() -> i64 {
 
 impl Forwarder {
     /// Asks each upstream in order; the first answer wins.
-    async fn resolve(&self, request: &Request) -> Result<Message> {
+    pub(crate) async fn resolve(&self, request: &Request) -> Result<Message> {
         let query = request.as_slice();
         let mut last_error = None;
 
@@ -298,6 +309,15 @@ impl Forwarder {
                 LogFields::default(),
             );
         };
+
+        // Explicit rewrites first, then Safe Search; both sit before list and
+        // service filtering so local names bypass blocklists but not pauses.
+        if let Some((info, reason)) = self
+            .apply_safety(request, response_handle, &meta.name, meta.qtype)
+            .await
+        {
+            return (info, LogFields::rewritten(reason));
+        }
 
         match self.filter.evaluate(client, &meta.name) {
             Outcome::Allowed | Outcome::Unlisted => (

@@ -7,6 +7,7 @@ mod dto;
 mod error;
 mod guardian;
 mod handlers;
+mod safety;
 mod server;
 mod session;
 mod wireguard;
@@ -18,11 +19,12 @@ pub use backend::Backend;
 pub use dto::{
     ClientPatch, ClientServicesUpdate, ClientView, CountItem, DEVICE_TYPES, DayStat, DevicePatch,
     DeviceView, EnabledService, GuardianPatch, GuardianView, ListPatch, ListView, LoginRequest,
-    NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, PasswordChange, QueryEntry,
-    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceSchedule, ServiceView,
-    ServicesUpdate, SessionResponse, SessionView, StatsQuery, StatsView, StatusView,
-    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
-    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    NewClient, NewList, NewQuota, NewRewrite, NewTimeRequest, NewWireguardPeer, PasswordChange,
+    QueryEntry, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView,
+    SafetyUpdate, SafetyView, ServiceSchedule, ServiceView, ServicesUpdate, SessionResponse,
+    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView,
+    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};

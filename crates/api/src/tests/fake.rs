@@ -10,6 +10,7 @@ mod devices;
 mod fixtures;
 mod guardian;
 mod query;
+mod safety;
 mod services;
 mod wireguard;
 
@@ -17,11 +18,12 @@ use fixtures::{seed_client, seed_list, seed_time_request};
 
 use crate::{
     ApiError, Backend, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
-    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
-    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewRewrite,
+    NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView,
+    RewritePatch, RewriteView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 #[derive(Clone)]
@@ -33,6 +35,8 @@ pub(crate) struct FakeState {
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
     devices: Vec<DeviceView>,
+    rewrites: Vec<RewriteView>,
+    safe_search_enabled: bool,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -71,6 +75,8 @@ impl FakeBackend {
                 ],
                 wireguard: wireguard::seed(),
                 devices: devices::seed(),
+                rewrites: Vec::new(),
+                safe_search_enabled: false,
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -378,5 +384,23 @@ impl Backend for FakeBackend {
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError> {
         wireguard::update_settings(self, update)
+    }
+    async fn rewrites(&self) -> Result<Vec<RewriteView>, ApiError> {
+        safety::list(self)
+    }
+    async fn add_rewrite(&self, new: NewRewrite) -> Result<RewriteView, ApiError> {
+        safety::add(self, new)
+    }
+    async fn patch_rewrite(&self, id: i64, patch: RewritePatch) -> Result<RewriteView, ApiError> {
+        safety::patch(self, id, patch)
+    }
+    async fn delete_rewrite(&self, id: i64) -> Result<(), ApiError> {
+        safety::delete(self, id)
+    }
+    async fn safety(&self) -> Result<SafetyView, ApiError> {
+        safety::get_settings(self)
+    }
+    async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError> {
+        safety::set_settings(self, update)
     }
 }

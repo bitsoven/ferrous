@@ -6,6 +6,7 @@ mod fake;
 mod guardian;
 mod lists;
 mod query;
+mod safety;
 mod server;
 mod services;
 mod session;

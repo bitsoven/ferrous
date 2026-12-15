@@ -22,6 +22,7 @@ mod logquery;
 mod migrate;
 mod querylog;
 mod reply;
+mod safety;
 mod server;
 mod services;
 mod source;
