@@ -111,6 +111,11 @@ pub struct Config {
     #[serde(default)]
     pub ui_dir: Option<PathBuf>,
 
+    /// DHCP lease files for passive device discovery (dnsmasq, ISC dhcpd, Kea
+    /// CSV). When empty, common system paths are auto-detected if present.
+    #[serde(default)]
+    pub dhcp_lease_files: Vec<PathBuf>,
+
     /// Webhook URL for Guardian attempt alerts and time-request notifications.
     #[serde(default)]
     pub alert_webhook: Option<String>,
@@ -195,6 +200,7 @@ impl Default for Config {
             api_listen: None,
             api_token: None,
             ui_dir: None,
+            dhcp_lease_files: Vec::new(),
             alert_webhook: None,
             alert_categories: default_alert_categories(),
             wireguard: None,

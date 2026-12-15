@@ -11,8 +11,10 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 
 mod clients;
+mod devices;
 mod services;
 
+pub use devices::DeviceMeta;
 pub use services::ServiceBlockRow;
 
 use crate::error::{Error, Result};
@@ -106,6 +108,7 @@ impl Store {
         services::migrate(&conn).map_err(sql_error)?;
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
+        devices::migrate(&conn).map_err(sql_error)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

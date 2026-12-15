@@ -62,6 +62,13 @@ cache_capacity = 10000
 # api_token = "replace-with-a-long-random-token"
 # ui_dir = "ui/dist"
 
+# Devices. Passive inventory for the Devices tab: DHCP lease files, kernel
+# neighbor table (Linux), query log, clients and WireGuard peers are merged in
+# memory; no active network scanning or PTR lookups. When empty, existing common
+# paths are auto-detected: /var/lib/misc/dnsmasq.leases,
+# /var/lib/dhcp/dhcpd.leases, /var/lib/kea/kea-leases4.csv.
+# dhcp_lease_files = ["/var/lib/misc/dnsmasq.leases"]
+
 # Guardian Mode (Phase 4). Give lists a category (default "ads") and an action:
 # "block" blocks matches; "track" never blocks, it only classifies traffic into
 # its category so per-client quotas can meter it (e.g. a "social" domains list).

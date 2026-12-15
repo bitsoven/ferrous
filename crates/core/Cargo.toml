@@ -32,6 +32,11 @@ tracing.workspace = true
 webpki-roots.workspace = true
 tokio-rustls.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+netlink-packet-core = "0.9"
+netlink-packet-route = "0.34"
+netlink-sys = "0.9"
+
 [dev-dependencies]
 criterion.workspace = true
 rcgen.workspace = true
