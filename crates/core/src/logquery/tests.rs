@@ -80,6 +80,8 @@ async fn stats_aggregate_days_and_tops() {
     let path = temp_db("stats");
     let log = QueryLog::start(&path, 7).expect("start");
     let now = now();
+    log.log(entry(now - 8 * 86_400, "stale.example", true, "192.0.2.9"));
+    log.log(entry(now - 2 * 86_400, "older.example", false, "192.0.2.3"));
     log.log(entry(now - 100, "ads.example", true, "192.0.2.1"));
     log.log(entry(now - 90, "ads.example", true, "192.0.2.2"));
     log.log(entry(now - 80, "clean.example", false, "192.0.2.1"));
@@ -88,8 +90,17 @@ async fn stats_aggregate_days_and_tops() {
     let stats = LogReader::new(&path).stats(7).expect("stats");
     let total: u64 = stats.days.iter().map(|day| day.total).sum();
     let blocked: u64 = stats.days.iter().map(|day| day.blocked).sum();
-    assert_eq!(total, 3);
+    assert_eq!(total, 4, "rows older than the window are excluded");
     assert_eq!(blocked, 2);
+    assert!(
+        stats.days.len() >= 2
+            && stats
+                .days
+                .windows(2)
+                .all(|pair| pair[0].date < pair[1].date),
+        "daily buckets are ordered by local date: {:?}",
+        stats.days
+    );
     assert_eq!(stats.top_blocked[0].key, "ads.example");
     assert_eq!(stats.top_blocked[0].count, 2);
     assert_eq!(stats.top_clients[0].count, 2);
@@ -103,6 +114,63 @@ async fn stats_aggregate_days_and_tops() {
             .map(|item| item.count),
         Some(1)
     );
+    assert!(
+        stats
+            .top_queried
+            .iter()
+            .all(|item| item.key != "stale.example"),
+        "out-of-window rows must not appear in top lists"
+    );
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn stats_cap_tops_at_ten_and_break_ties_by_key() {
+    let path = temp_db("stats-ties");
+    let log = QueryLog::start(&path, 7).expect("start");
+    let now = now();
+    // 12 domains each queried twice, plus one domain queried once (blocked) so
+    // total and blocked counts differ.
+    for n in 0..12 {
+        let name = format!("d{n:02}.example");
+        log.log(entry(now - 20, &name, false, "192.0.2.1"));
+        log.log(entry(now - 19, &name, false, "192.0.2.1"));
+    }
+    log.log(entry(now - 18, "only-blocked.example", true, "192.0.2.2"));
+    log.log(entry(now - 17, "mixed.example", false, "192.0.2.2"));
+    log.log(entry(now - 16, "mixed.example", true, "192.0.2.2"));
+    log.shutdown();
+
+    let stats = LogReader::new(&path).stats(1).expect("stats");
+    assert_eq!(stats.top_queried.len(), 10);
+    let keys: Vec<&str> = stats
+        .top_queried
+        .iter()
+        .map(|item| item.key.as_str())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "d00.example",
+            "d01.example",
+            "d02.example",
+            "d03.example",
+            "d04.example",
+            "d05.example",
+            "d06.example",
+            "d07.example",
+            "d08.example",
+            "d09.example",
+        ],
+        "ties sort by key and the list caps at 10"
+    );
+    assert_eq!(stats.top_blocked.len(), 2);
+    assert_eq!(stats.top_blocked[0].key, "mixed.example");
+    assert_eq!(stats.top_blocked[0].count, 1);
+    assert_eq!(stats.top_blocked[1].key, "only-blocked.example");
+    assert_eq!(stats.top_clients[0].key, "192.0.2.1");
+    assert_eq!(stats.top_clients[0].count, 24);
 
     let _ = std::fs::remove_file(&path);
 }

@@ -41,6 +41,11 @@ const ADDED_COLUMNS: &[(&str, &str)] = &[("category", "TEXT"), ("reason", "TEXT"
 const USAGE_INDEX: &str =
     "CREATE INDEX IF NOT EXISTS queries_client_category ON queries(client, category, ts)";
 
+/// Dashboard stats scan every retained row in the window once; this covering
+/// index keeps that scan off the table (no per-row table lookups).
+const STATS_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS queries_stats_cover ON queries(ts, blocked, name, client)";
+
 #[derive(Debug, thiserror::Error)]
 pub enum QueryLogError {
     #[error("query log I/O: {0}")]
@@ -181,7 +186,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             conn.execute_batch(&format!("ALTER TABLE queries ADD COLUMN {name} {sql_type}"))?;
         }
     }
-    conn.execute_batch(USAGE_INDEX)
+    conn.execute_batch(USAGE_INDEX)?;
+    conn.execute_batch(STATS_INDEX)
 }
 
 fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {

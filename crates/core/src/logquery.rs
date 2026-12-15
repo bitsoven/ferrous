@@ -129,7 +129,9 @@ impl LogReader {
     }
 
     pub fn stats(&self, days: u32) -> Result<Stats> {
-        self.with_connection(|conn| stats_on(conn, days))
+        let until = now();
+        let since = until - (i64::from(days) * 86_400);
+        self.with_connection(|conn| stats::stats_on(conn, since, until))
     }
 
     /// Query counts and last query time per client IP since `since`.
@@ -232,58 +234,6 @@ fn page_on(conn: &Connection, filter: &LogFilter) -> Result<(u64, Vec<LogRow>)> 
     Ok((total, rows))
 }
 
-fn stats_on(conn: &Connection, days: u32) -> Result<Stats> {
-    let since = now() - (i64::from(days) * 86_400);
-
-    let mut statement = conn
-        .prepare(
-            "SELECT date(ts, 'unixepoch', 'localtime') AS day, count(*), sum(blocked) \
-             FROM queries WHERE ts >= ?1 GROUP BY day ORDER BY day",
-        )
-        .map_err(map_err)?;
-    let daily = statement
-        .query_map(params![since], |row| {
-            Ok(DayStat {
-                date: row.get(0)?,
-                total: row.get::<_, i64>(1)? as u64,
-                blocked: row.get::<_, i64>(2).unwrap_or(0) as u64,
-            })
-        })
-        .map_err(map_err)?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(map_err)?;
-
-    let top_blocked = top(conn, "name", "WHERE blocked = 1 AND ts >= ?1", since)?;
-    let top_queried = top(conn, "name", "WHERE ts >= ?1", since)?;
-    let top_clients = top(conn, "client", "WHERE ts >= ?1", since)?;
-
-    Ok(Stats {
-        days: daily,
-        top_blocked,
-        top_queried,
-        top_clients,
-    })
-}
-
-fn top(conn: &Connection, column: &str, clause: &str, since: i64) -> Result<Vec<CountStat>> {
-    let mut statement = conn
-        .prepare(&format!(
-            "SELECT {column} AS key, count(*) AS c FROM queries {clause} GROUP BY key ORDER BY c DESC LIMIT 10"
-        ))
-        .map_err(map_err)?;
-    let rows = statement
-        .query_map(params![since], |row| {
-            Ok(CountStat {
-                key: row.get(0)?,
-                count: row.get::<_, i64>(1)? as u64,
-            })
-        })
-        .map_err(map_err)?
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(map_err)?;
-    Ok(rows)
-}
-
 fn where_clause(filter: &LogFilter) -> (String, Vec<String>) {
     let mut conditions = Vec::new();
     let mut args = Vec::new();
@@ -336,6 +286,8 @@ fn now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
+
+mod stats;
 
 #[cfg(test)]
 mod tests;
