@@ -11,6 +11,9 @@
   import Clients from './components/Clients.svelte';
   import Devices from './components/Devices.svelte';
   import Services from './components/Services.svelte';
+  import Filters from './components/Filters.svelte';
+  import Dns from './components/Dns.svelte';
+  import Dhcp from './components/Dhcp.svelte';
   import WireGuard from './components/WireGuard.svelte';
   import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
@@ -255,6 +258,12 @@
             <Devices />
           {:else if tab === 'services'}
             <Services />
+          {:else if tab === 'filters'}
+            <Filters />
+          {:else if tab === 'dns'}
+            <Dns />
+          {:else if tab === 'dhcp'}
+            <Dhcp />
           {:else if tab === 'wireguard'}
             <WireGuard />
           {:else if tab === 'guardian'}

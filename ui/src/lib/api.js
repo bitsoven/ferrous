@@ -14,7 +14,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, redirectOn401 = true } = {}) {
+export async function request(path, { method = 'GET', body, redirectOn401 = true } = {}) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 

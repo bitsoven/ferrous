@@ -13,6 +13,11 @@
       '<rect x="3" y="4.5" width="12" height="8.5" rx="1.8"/><path d="M2 16.5h14"/><rect x="17" y="8" width="4.5" height="10.5" rx="1.4"/><path d="M18.9 16.4h.7"/>',
     services:
       '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><path d="M14 14l6 6"/><path d="M20 14l-6 6"/>',
+    filter:
+      '<path d="M4 5h16l-6.2 7.1v5.2l-3.6 1.8v-7z"/><path d="M9.5 3.2l1.6 1.8"/><path d="M13 3.2l-1.6 1.8"/>',
+    dns: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+    dhcp:
+      '<rect x="3" y="4" width="18" height="6.8" rx="2"/><rect x="3" y="13.2" width="18" height="6.8" rx="2"/><path d="M7 7.4h.2"/><path d="M7 16.6h.2"/><path d="M16.5 7.4h1.5"/><path d="M16.5 16.6h1.5"/>',
     chat: '<path d="M4 6.2A2.7 2.7 0 016.7 3.5h10.6A2.7 2.7 0 0120 6.2v6.6a2.7 2.7 0 01-2.7 2.7H10l-4.6 4v-4A2.7 2.7 0 014 12.8z"/><path d="M8 8.2h8"/><path d="M8 11.2h5"/>',
     play: '<circle cx="12" cy="12" r="9"/><path d="M10.2 8.4l5 3.6-5 3.6z"/>',
     music:

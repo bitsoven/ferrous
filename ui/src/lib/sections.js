@@ -36,6 +36,27 @@ export const SECTIONS = [
     subtitle: 'Block whole apps and services across your network, always or on a schedule.',
   },
   {
+    id: 'filters',
+    label: 'Filters',
+    title: 'Filters',
+    icon: 'filter',
+    subtitle: 'Curated blocklist presets, custom filtering rules, allowlist and blocking mode.',
+  },
+  {
+    id: 'dns',
+    label: 'DNS',
+    title: 'DNS settings',
+    icon: 'dns',
+    subtitle: 'Upstreams, cache, rewrites, Safe Search and DNS access controls.',
+  },
+  {
+    id: 'dhcp',
+    label: 'DHCP',
+    title: 'DHCP server',
+    icon: 'dhcp',
+    subtitle: 'Hand out addresses, DNS and gateway settings to devices on your network.',
+  },
+  {
     id: 'wireguard',
     label: 'WireGuard',
     title: 'WireGuard',
