@@ -21,7 +21,7 @@ pub const DEFAULT_INTERVAL_HOURS: u64 = 24;
 /// Default number of cached responses. 0 disables the cache.
 pub const DEFAULT_CACHE_CAPACITY: usize = 10_000;
 
-/// Default query-log retention in days (PLAN.md Phase 2 policy).
+/// Default query-log retention in days (phase 2 privacy policy).
 pub const DEFAULT_QUERY_LOG_RETENTION_DAYS: u32 = 7;
 
 /// Path hickory matches exactly for DoH queries.

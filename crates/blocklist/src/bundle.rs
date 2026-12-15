@@ -1,4 +1,4 @@
-//! The default blocklist bundle (PLAN.md Phase 1).
+//! The default blocklist bundle (phase 1).
 //!
 //! URLs only; fetching lives in `ferrous-core` so this crate stays I/O-free.
 

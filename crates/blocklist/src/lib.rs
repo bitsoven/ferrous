@@ -1,4 +1,4 @@
-//! Blocklist parsing and domain matching for Ferrous (PLAN.md Phase 1).
+//! Blocklist parsing and domain matching for Ferrous (phase 1).
 //!
 //! One internal representation ([`Entry`]) is produced by every format parser,
 //! stored in a domain-suffix trie (exact domains) plus a small regex list (ABP

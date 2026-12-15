@@ -2,8 +2,8 @@
 
 A self-hosted DNS filter in Rust, aiming to be lighter and faster than Pi-hole
 and AdGuard Home while reusing their blocklists and adding household-safety
-features neither has. The reasoning and full phase plan are in
-[PLAN.md](PLAN.md); the rules binding every change are in [RULES.md](RULES.md).
+features neither has. The rules binding every change are in
+[RULES.md](RULES.md).
 
 ## Status
 

@@ -8,7 +8,6 @@ scripts
 docker-compose.yml
 Dockerfile
 .dockerignore
-PLAN.md
 RULES.md
 README.md
 ferrous.toml

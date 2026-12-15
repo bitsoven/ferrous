@@ -11,7 +11,7 @@ These rules bind any coding agent (human or AI) working in this repository. They
 
 ## 2. No DIY where a maintained crate exists
 
-- Do not hand-roll: DNS wire format parsing, TLS, HTTP serving, WireGuard, SQLite access, or TOML parsing. Use `hickory-dns`, `rustls`, `axum`, `boringtun`, `rusqlite`/`sqlx`, `toml` respectively, as already decided in PLAN.md.
+- Do not hand-roll: DNS wire format parsing, TLS, HTTP serving, WireGuard, SQLite access, or TOML parsing. Use `hickory-dns`, `rustls`, `axum`, `boringtun`, `rusqlite`/`sqlx`, `toml` respectively.
 - Writing a custom implementation of something a well-maintained crate already does is only acceptable when the crate is benchmarked and found insufficient — not on a hunch. Document the benchmark in the PR description if this happens.
 - The one place custom code is expected and required: the domain-suffix trie matcher (Phase 1). That's the project's actual contribution — don't outsource it, and don't let it sprawl into doing more than domain matching.
 
@@ -37,7 +37,7 @@ These rules bind any coding agent (human or AI) working in this repository. They
 
 ## 6. No speculative generality
 
-- Don't add a config option, trait, or abstraction layer for a use case that isn't in PLAN.md yet. If Phase 4 isn't started, don't pre-build its hooks into Phase 1 code.
+- Don't add a config option, trait, or abstraction layer for a use case that isn't planned yet. If a later phase isn't started, don't pre-build its hooks into earlier code.
 - Prefer a concrete type over a generic/trait abstraction until there are at least two real call sites that need the abstraction. One caller does not justify a trait.
 
 ## 7. Dependencies
@@ -55,10 +55,10 @@ These rules bind any coding agent (human or AI) working in this repository. They
 
 - One logical change per commit. A commit message states what changed and why, not just what files moved.
 - A PR that touches the DNS hot path (query parsing, trie lookup, response building) includes a before/after benchmark number in the description — this project's entire premise is speed, so every change to that path is measured, not assumed.
-- No merging a phase's code before that phase's exit criterion (per PLAN.md) has a passing, committed test or benchmark proving it.
+- No merging a phase's code before that phase's exit criterion has a passing, committed test or benchmark proving it.
 
 ## 10. Security baseline
 
 - Treat every byte from the network (DNS queries, DoH/DoT bodies, WireGuard handshakes) as hostile input. Parse defensively; malformed input is a logged, counted, dropped packet — never a panic.
 - No secrets (WireGuard keys, API tokens) in logs, error messages, or committed config examples. Example configs use placeholder values clearly marked as such.
-- Any code touching the query log or client identity data considers privacy by default: no more retained than Phase 2's stated bounded-retention policy, no new persistent store added without updating that policy in PLAN.md.
+- Any code touching the query log or client identity data considers privacy by default: no more retained than Phase 2's stated bounded-retention policy, no new persistent store added without updating that documented retention policy.
