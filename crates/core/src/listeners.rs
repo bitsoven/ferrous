@@ -226,8 +226,9 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
     )?);
     let api_config = ferrous_api::ApiConfig {
         token: config.api_token.clone(),
-        ui_dir: config.ui_dir.clone(),
         require_login,
+        cookie_secure: config.api_cookie_secure,
+        ui_dir: config.ui_dir.clone(),
     };
     let (shutdown, wait) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {

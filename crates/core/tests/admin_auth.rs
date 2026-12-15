@@ -111,6 +111,16 @@ async fn login_cookie_flow_and_bearer_token() {
     let body: Value = login.json().await.expect("login body");
     assert_eq!(body["user"]["username"], "admin");
 
+    // A second browser session, to be revoked when the password changes.
+    let second_login = http
+        .post(format!("{base}/api/auth/login"))
+        .json(&json!({"username": "admin", "password": "initial-pass"}))
+        .send()
+        .await
+        .expect("second login");
+    assert_eq!(second_login.status(), 200);
+    let other_cookie = session_cookie(&second_login);
+
     // The cookie authorises the admin API.
     assert_eq!(
         http.get(format!("{base}/api/status"))
@@ -142,6 +152,25 @@ async fn login_cookie_flow_and_bearer_token() {
         .await
         .expect("change password");
     assert_eq!(change.status(), 200);
+    // The caller's current session survives; the other session is revoked.
+    assert_eq!(
+        http.get(format!("{base}/api/status"))
+            .header(reqwest::header::COOKIE, &cookie)
+            .send()
+            .await
+            .expect("status after change")
+            .status(),
+        200
+    );
+    assert_eq!(
+        http.get(format!("{base}/api/status"))
+            .header(reqwest::header::COOKIE, &other_cookie)
+            .send()
+            .await
+            .expect("other session after change")
+            .status(),
+        401
+    );
     let old_login = http
         .post(format!("{base}/api/auth/login"))
         .json(&json!({"username": "admin", "password": "initial-pass"}))
@@ -211,6 +240,75 @@ async fn non_loopback_api_needs_a_token_or_user() {
             if message.contains("user account") || message.contains("api_token")
     );
     assert!(policy_error, "unexpected: {result:?}");
+
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn open_mode_enforces_loopback_host_and_locks_once_a_user_exists() {
+    let db = temp_db("stale");
+    let api_addr = common::free_tcp_port();
+    let (upstream, _hits) = common::spawn_counting_sink_upstream();
+    let (_listen, _shutdown) = common::start_server(upstream, |config| {
+        config.state_db = Some(db.clone());
+        config.api_listen = Some(api_addr);
+    })
+    .await;
+
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client");
+    let base = format!("http://{api_addr}");
+    wait_for_api(&http, &base).await;
+
+    // Open mode is loopback-only: a rebinding Host is rejected before routing.
+    let evil = http
+        .get(format!("{base}/api/status"))
+        .header(reqwest::header::HOST, "evil.example")
+        .send()
+        .await
+        .expect("evil host status");
+    assert_eq!(evil.status(), 403);
+    let loopback = http
+        .get(format!("{base}/api/status"))
+        .header(reqwest::header::HOST, "localhost")
+        .send()
+        .await
+        .expect("loopback host status");
+    assert_eq!(loopback.status(), 200);
+
+    let session: Value = http
+        .get(format!("{base}/api/auth/session"))
+        .send()
+        .await
+        .expect("session")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(session["authRequired"], false);
+
+    // Creating the first user turns auth on without restarting the server.
+    {
+        let store = Store::open(Some(&db)).expect("store");
+        let hash = hash_password("new-user-pass").expect("hash");
+        store.create_user("admin", &hash).expect("user");
+    }
+    let status = http
+        .get(format!("{base}/api/status"))
+        .send()
+        .await
+        .expect("status after user");
+    assert_eq!(status.status(), 401);
+    let session: Value = http
+        .get(format!("{base}/api/auth/session"))
+        .send()
+        .await
+        .expect("session after user")
+        .json()
+        .await
+        .expect("json");
+    assert_eq!(session["authRequired"], true);
 
     let _ = std::fs::remove_file(&db);
 }

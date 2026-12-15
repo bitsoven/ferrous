@@ -143,12 +143,21 @@ impl Store {
     }
 
     pub fn delete_user_sessions(&self, user_id: i64) -> Result<()> {
+        self.delete_user_sessions_except(user_id, "")
+    }
+
+    /// Revokes every session for `user_id` except the session with the given
+    /// token hash (used to keep the caller's current session alive).
+    pub fn delete_user_sessions_except(&self, user_id: i64, keep_token_hash: &str) -> Result<()> {
         if self.user_by_id(user_id)?.is_none() {
             return Err(Error::NotFound);
         }
         let conn = self.conn();
-        conn.execute("DELETE FROM sessions WHERE user_id = ?1", params![user_id])
-            .map_err(sql_error)?;
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2",
+            params![user_id, keep_token_hash],
+        )
+        .map_err(sql_error)?;
         Ok(())
     }
 }

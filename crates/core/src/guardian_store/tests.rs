@@ -174,7 +174,7 @@ fn time_request_lifecycle_grants_only_on_approval() {
     assert_eq!(first.client_ip, "192.0.2.10");
 
     let second = store
-        .create_time_request(client_id, "social", 15, 1_001)
+        .create_time_request(client_id, "gaming", 15, 1_001)
         .expect("create");
     assert_eq!(store.time_requests(Some("pending")).expect("list").len(), 2);
 
@@ -237,6 +237,115 @@ fn time_request_lifecycle_grants_only_on_approval() {
             .expect("approved")
             .len(),
         1
+    );
+    assert_eq!(
+        store
+            .time_requests_limited(Some("all"), Some(1))
+            .expect("limited")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn duplicate_pending_time_request_conflicts() {
+    let store = store();
+    let (client_id, _) = client_with_list(&store);
+
+    let first = store
+        .create_time_request(client_id, "social", 30, 1_000)
+        .expect("first");
+    let duplicate = store.create_time_request(client_id, "social", 15, 1_001);
+    assert!(matches!(duplicate, Err(Error::Conflict(_))));
+    assert_eq!(
+        store.time_requests(Some("pending")).expect("pending").len(),
+        1
+    );
+
+    // Another category can still have a pending request.
+    let other = store
+        .create_time_request(client_id, "gaming", 20, 1_002)
+        .expect("other category");
+    store
+        .decide_time_request(first.id, false, 2_000, "2026-12-14")
+        .expect("deny first");
+    let again = store
+        .create_time_request(client_id, "social", 25, 2_001)
+        .expect("new pending after decision");
+    assert_ne!(again.id, first.id);
+    assert_ne!(other.id, again.id);
+}
+
+#[test]
+fn concurrent_creates_and_approvals_do_not_duplicate() {
+    use std::sync::{Arc, Barrier};
+
+    let store = Arc::new(store());
+    let (client_id, _) = client_with_list(&store);
+
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|i| {
+            let store = Arc::clone(&store);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.create_time_request(client_id, "social", 30, 1_000 + i)
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("thread joins"))
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, Err(Error::Conflict(_))))
+            .count(),
+        1
+    );
+    let request = store
+        .time_requests(Some("pending"))
+        .expect("pending")
+        .into_iter()
+        .next()
+        .expect("one pending");
+    assert_eq!(
+        store.time_requests(Some("pending")).expect("pending").len(),
+        1
+    );
+
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let store = Arc::clone(&store);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.decide_time_request(request.id, true, 2_000, "2026-12-14")
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("thread joins"))
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| matches!(result, Err(Error::Conflict(_))))
+            .count(),
+        1
+    );
+    assert_eq!(
+        store
+            .granted_minutes(client_id, "social", "2026-12-14")
+            .expect("grant"),
+        30,
+        "only one approval inserts a grant"
     );
 }
 

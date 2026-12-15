@@ -47,4 +47,6 @@ pub struct NewTimeRequest {
 #[serde(rename_all = "camelCase")]
 pub struct TimeRequestQuery {
     pub status: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }

@@ -3,13 +3,42 @@
 //! Passwords are stored as Argon2id PHC strings; session cookies are random
 //! tokens whose SHA-256 hex hash is what the database stores.
 
+use std::sync::{Arc, OnceLock};
+
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 
 const SALT_LEN: usize = 16;
 const TOKEN_LEN: usize = 32;
+
+pub const MIN_PASSWORD_CHARS: usize = 8;
+pub const MAX_PASSWORD_CHARS: usize = 128;
+pub const MAX_USERNAME_BYTES: usize = 64;
+
+/// Bounds concurrent Argon2 work so login/password-change bursts cannot pin every
+/// blocking thread or exhaust memory.
+const ARGON2_PERMITS: usize = 2;
+static ARGON2_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+pub(crate) async fn run_argon2<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let gate = ARGON2_GATE.get_or_init(|| Arc::new(Semaphore::new(ARGON2_PERMITS)));
+    let permit = gate
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|err| format!("argon2 gate: {err}"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(|err| format!("argon2 task: {err}"))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserRow {
@@ -36,8 +65,10 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 /// 8..=128 chars, must not be only whitespace.
 pub fn validate_password(password: &str) -> Result<(), String> {
     let length = password.chars().count();
-    if !(8..=128).contains(&length) {
-        return Err("password must be 8..=128 characters".to_owned());
+    if !(MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&length) {
+        return Err(format!(
+            "password must be {MIN_PASSWORD_CHARS}..={MAX_PASSWORD_CHARS} characters"
+        ));
     }
     if password.trim().is_empty() {
         return Err("password must not be only whitespace".to_owned());
@@ -48,14 +79,16 @@ pub fn validate_password(password: &str) -> Result<(), String> {
 /// 1..=64 chars of ASCII alphanumeric, '.', '_' or '-'; lowercase preserved as given.
 pub fn validate_username(username: &str) -> Result<(), String> {
     let valid = !username.is_empty()
-        && username.len() <= 64
+        && username.len() <= MAX_USERNAME_BYTES
         && username
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     if valid {
         Ok(())
     } else {
-        Err("username must be 1..=64 characters of a-z, A-Z, 0-9, '.', '_' or '-'".to_owned())
+        Err(format!(
+            "username must be 1..={MAX_USERNAME_BYTES} characters of a-z, A-Z, 0-9, '.', '_' or '-'"
+        ))
     }
 }
 

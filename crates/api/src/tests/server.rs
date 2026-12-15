@@ -9,8 +9,14 @@ use tokio::{
     sync::oneshot,
 };
 
-use super::FakeBackend;
-use crate::{ApiConfig, serve};
+use axum::{
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use tempfile::tempdir;
+
+use super::{FakeBackend, raw, test_app};
+use crate::{ApiConfig, router, serve};
 
 async fn connect(port: u16) -> TcpStream {
     for _ in 0..100 {
@@ -83,4 +89,75 @@ async fn serve_responds_and_shuts_down_gracefully() {
     shutdown_tx.send(()).expect("shutdown sends");
     let joined = server.await.expect("server task joins");
     assert!(joined.is_ok(), "serve returned an error: {joined:?}");
+}
+
+const EXPECTED_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+fn assert_security_headers(response: &axum::response::Response) {
+    let headers = response.headers();
+    assert_eq!(
+        headers
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CSP)
+    );
+    assert_eq!(
+        headers
+            .get("x-content-type-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(
+        headers.get("referrer-policy").and_then(|v| v.to_str().ok()),
+        Some("no-referrer")
+    );
+    assert_eq!(
+        headers.get("x-frame-options").and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+}
+
+#[tokio::test]
+async fn security_headers_cover_api_errors_and_static_ui() {
+    let (_backend, app) = test_app();
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/status")
+        .header(header::HOST, "localhost")
+        .body(Body::empty())
+        .expect("request builds");
+    let response = raw(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_security_headers(&response);
+
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/api/missing")
+        .header(header::HOST, "localhost")
+        .body(Body::empty())
+        .expect("request builds");
+    let response = raw(&app, request).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_security_headers(&response);
+
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.html"), "<h1>Ferrous</h1>").expect("write index");
+    let app = router(
+        FakeBackend::new(),
+        ApiConfig {
+            token: None,
+            require_login: false,
+            cookie_secure: false,
+            ui_dir: Some(dir.path().to_path_buf()),
+        },
+    );
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .header(header::HOST, "localhost")
+        .body(Body::empty())
+        .expect("request builds");
+    let response = raw(&app, request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_security_headers(&response);
 }

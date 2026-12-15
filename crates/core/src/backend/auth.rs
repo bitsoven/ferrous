@@ -5,28 +5,46 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ferrous_api::{ApiError, SessionView, UserView};
 
 use super::{ApiBackend, api};
-use crate::auth::{hash_password, hash_token, new_session, validate_password, verify_password};
+use crate::auth::{
+    MAX_PASSWORD_CHARS, hash_password, hash_token, new_session, run_argon2, validate_password,
+    validate_username, verify_password,
+};
 
 /// Session lifetime. Long enough for a household admin panel, short enough that
 /// a stolen cookie expires.
 const SESSION_TTL_SECS: i64 = 7 * 24 * 3600;
-const MIN_PASSWORD_CHARS: usize = 8;
-const MAX_PASSWORD_CHARS: usize = 128;
+
+/// Valid Argon2id PHC hash verified when the user does not exist so unknown-user
+/// and wrong-password logins spend the same time hashing.
+const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$TaaQX4UO07iGA2QCQ8WD3A$eU4Buh+Rvw04MAQTlaOZwYDVK7Kr6OhaZqiVphwoUGU";
 
 impl ApiBackend {
+    pub(super) fn auth_required_api(&self) -> Result<bool, ApiError> {
+        let users = self.store.user_count().map_err(api)?;
+        Ok(users > 0)
+    }
+
     pub(super) async fn login_api(
         &self,
         username: String,
         password: String,
     ) -> Result<SessionView, ApiError> {
         let username = username.trim().to_string();
-        // Same error for unknown user and wrong password.
-        let Some((user, stored)) = self.store.user_by_name(&username).map_err(api)? else {
+        if validate_username(&username).is_err() || password.chars().count() > MAX_PASSWORD_CHARS {
+            return Err(ApiError::Unauthorized);
+        }
+        // Same error for unknown user and wrong password; unknown users still
+        // verify a dummy hash to keep timing similar.
+        let (user, stored) = match self.store.user_by_name(&username).map_err(api)? {
+            Some((user, stored)) => (Some(user), stored),
+            None => (None, DUMMY_PASSWORD_HASH.to_owned()),
+        };
+        let verified = run_argon2(move || verify_password(&stored, &password))
+            .await
+            .map_err(ApiError::Unavailable)?;
+        let Some(user) = user else {
             return Err(ApiError::Unauthorized);
         };
-        let verified = tokio::task::spawn_blocking(move || verify_password(&stored, &password))
-            .await
-            .map_err(|err| ApiError::Unavailable(err.to_string()))?;
         if !verified {
             return Err(ApiError::Unauthorized);
         }
@@ -65,31 +83,33 @@ impl ApiBackend {
         user_id: i64,
         current: String,
         new: String,
+        keep_session_token: Option<String>,
     ) -> Result<(), ApiError> {
-        let length = new.chars().count();
-        if !(MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&length) {
-            return Err(ApiError::Invalid(format!(
-                "new password must be {MIN_PASSWORD_CHARS}..={MAX_PASSWORD_CHARS} characters"
-            )));
+        if current.chars().count() > MAX_PASSWORD_CHARS {
+            return Err(ApiError::Unauthorized);
         }
         validate_password(&new).map_err(ApiError::Invalid)?;
 
         let Some((user, stored)) = self.store.user_by_id(user_id).map_err(api)? else {
             return Err(ApiError::Unauthorized);
         };
-        let new_hash = tokio::task::spawn_blocking(move || {
-            verify_password(&stored, &current).then(|| hash_password(&new))
-        })
-        .await
-        .map_err(|err| ApiError::Unavailable(err.to_string()))?
-        .ok_or(ApiError::Unauthorized)?
-        .map_err(ApiError::Unavailable)?;
+        let new_hash =
+            run_argon2(move || verify_password(&stored, &current).then(|| hash_password(&new)))
+                .await
+                .map_err(ApiError::Unavailable)?
+                .ok_or(ApiError::Unauthorized)?
+                .map_err(ApiError::Unavailable)?;
 
         self.store
             .set_user_password(user.id, &new_hash)
             .map_err(api)?;
-        // Other sessions keep working until they expire; the current one is
-        // intentionally not cut off mid-use.
+        match keep_session_token {
+            Some(token) => self
+                .store
+                .delete_user_sessions_except(user.id, &hash_token(&token))
+                .map_err(api)?,
+            None => self.store.delete_user_sessions(user.id).map_err(api)?,
+        }
         Ok(())
     }
 }

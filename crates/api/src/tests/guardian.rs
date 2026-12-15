@@ -2,11 +2,13 @@ use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
-    http::{Method, StatusCode},
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{Method, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
 
-use super::{FakeBackend, call, call_with_peer, test_app};
+use super::{FakeBackend, call, call_with_peer, raw, test_app};
 use crate::{ApiConfig, router};
 
 fn app_with_token(token: Option<&str>) -> (Arc<FakeBackend>, Router) {
@@ -16,6 +18,7 @@ fn app_with_token(token: Option<&str>) -> (Arc<FakeBackend>, Router) {
         ApiConfig {
             token: token.map(str::to_owned),
             require_login: token.is_some(),
+            cookie_secure: false,
             ui_dir: None,
         },
     );
@@ -282,7 +285,7 @@ async fn public_time_request_works_without_token_and_uses_peer_ip() {
         &app,
         Method::POST,
         "/api/time-requests",
-        Some(json!({ "category": "gaming", "minutes": 15 })),
+        Some(json!({ "category": "social", "minutes": 15 })),
         Some(peer("192.168.1.10:4000")),
     )
     .await;
@@ -348,4 +351,189 @@ async fn public_time_request_without_connect_info_returns_api_error() {
         error.starts_with("unavailable: "),
         "unexpected error: {error}"
     );
+}
+
+#[tokio::test]
+async fn time_requests_limit_is_parsed_clamped_and_rejects_bad_values() {
+    let (backend, app) = test_app();
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/api/time-requests?status=all&limit=1",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        backend
+            .snapshot()
+            .last_time_request_query
+            .expect("query")
+            .limit,
+        Some(1)
+    );
+
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        "/api/time-requests?status=all&limit=999",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        backend
+            .snapshot()
+            .last_time_request_query
+            .expect("query")
+            .limit,
+        Some(200)
+    );
+
+    let (status, body) = call(&app, Method::GET, "/api/time-requests?limit=0", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        backend
+            .snapshot()
+            .last_time_request_query
+            .expect("query")
+            .limit,
+        Some(1)
+    );
+
+    let (status, body) = call(&app, Method::GET, "/api/time-requests?limit=abc", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("invalid: "))
+    );
+}
+
+#[tokio::test]
+async fn duplicate_pending_and_double_decide_conflict() {
+    let (_backend, app) = test_app();
+    let peer = peer("10.1.2.3:4567");
+    let gaming = json!({ "category": "gaming", "minutes": 30 });
+    let (status, first) = call_with_peer(
+        &app,
+        Method::POST,
+        "/api/time-requests",
+        Some(gaming.clone()),
+        Some(peer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, duplicate) = call_with_peer(
+        &app,
+        Method::POST,
+        "/api/time-requests",
+        Some(gaming),
+        Some(peer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        duplicate["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("conflict: "))
+    );
+    let (status, _) = call_with_peer(
+        &app,
+        Method::POST,
+        "/api/time-requests",
+        Some(json!({ "category": "social", "minutes": 30 })),
+        Some(peer),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "rejected duplicate releases the slot"
+    );
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        &format!(
+            "/api/time-requests/{}/approve",
+            first["id"].as_i64().expect("id")
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, again) = call(
+        &app,
+        Method::POST,
+        &format!(
+            "/api/time-requests/{}/approve",
+            first["id"].as_i64().expect("id")
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        again["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("conflict: "))
+    );
+}
+
+#[tokio::test]
+async fn public_time_requests_are_rate_limited_per_client_ip() {
+    let (_backend, app) = test_app();
+    let client = peer("10.7.7.7:4000");
+    for category in ["gaming", "social", "ads"] {
+        let (status, _) = call_with_peer(
+            &app,
+            Method::POST,
+            "/api/time-requests",
+            Some(json!({ "category": category, "minutes": 10 })),
+            Some(client),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{category}");
+    }
+    let body = json!({ "category": "news", "minutes": 10 }).to_string();
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/time-requests")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .expect("request builds");
+    request.extensions_mut().insert(ConnectInfo(client));
+    let response = raw(&app, request).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .expect("retry-after header");
+    assert!(retry_after.parse::<u64>().expect("seconds") > 0);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body collects");
+    let error: Value = serde_json::from_slice(&bytes).expect("json body");
+    assert!(
+        error["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("too many requests"))
+    );
+
+    // A different client IP is unaffected.
+    let (status, _) = call_with_peer(
+        &app,
+        Method::POST,
+        "/api/time-requests",
+        Some(json!({ "category": "news", "minutes": 10 })),
+        Some(peer("10.7.7.8:4000")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }

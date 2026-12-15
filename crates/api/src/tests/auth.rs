@@ -16,6 +16,7 @@ fn protected_app(token: Option<&str>) -> Router {
         ApiConfig {
             token: token.map(str::to_owned),
             require_login: token.is_some(),
+            cookie_secure: false,
             ui_dir: None,
         },
     )
@@ -27,7 +28,10 @@ fn build_request(
     body: Option<Value>,
     auth: Option<&str>,
 ) -> Request<Body> {
-    let mut builder = Request::builder().method(method).uri(uri);
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "localhost");
     if let Some(auth) = auth {
         builder = builder.header(header::AUTHORIZATION, auth);
     }
@@ -295,6 +299,7 @@ async fn static_ui_is_served_at_root_without_auth() {
         ApiConfig {
             token: Some("s3cret".into()),
             require_login: true,
+            cookie_secure: false,
             ui_dir: Some(dir.path().to_path_buf()),
         },
     );

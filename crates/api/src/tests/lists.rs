@@ -135,6 +135,7 @@ async fn add_list_rejects_malformed_json() {
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/lists")
+        .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from("{not json"))
         .expect("request builds");

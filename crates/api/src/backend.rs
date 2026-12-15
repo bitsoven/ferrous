@@ -73,6 +73,7 @@ pub trait Backend: Send + Sync + 'static {
         client_ip: String,
         new: NewTimeRequest,
     ) -> Result<TimeRequestView, ApiError>;
+    async fn auth_required(&self) -> Result<bool, ApiError>;
     async fn login(&self, username: String, password: String) -> Result<SessionView, ApiError>;
     async fn session_user(&self, token: String) -> Result<Option<UserView>, ApiError>;
     async fn logout(&self, token: String) -> Result<(), ApiError>;
@@ -81,6 +82,7 @@ pub trait Backend: Send + Sync + 'static {
         user_id: i64,
         current: String,
         new: String,
+        keep_session_token: Option<String>,
     ) -> Result<(), ApiError>;
     async fn wireguard(&self) -> Result<WireguardView, ApiError>;
     async fn add_wireguard_peer(

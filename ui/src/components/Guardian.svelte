@@ -35,7 +35,7 @@
       const [g, p, a] = await Promise.all([
         api.guardian(),
         api.timeRequests('pending'),
-        api.timeRequests('all'),
+        api.timeRequests('all', 20),
       ]);
       guardian = g;
       pending = p;
@@ -51,7 +51,7 @@
   async function reloadRequests() {
     listError = '';
     try {
-      const [p, a] = await Promise.all([api.timeRequests('pending'), api.timeRequests('all')]);
+      const [p, a] = await Promise.all([api.timeRequests('pending'), api.timeRequests('all', 20)]);
       pending = p;
       all = a;
     } catch (e) {

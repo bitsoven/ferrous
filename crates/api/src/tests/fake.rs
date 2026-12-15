@@ -283,6 +283,9 @@ impl Backend for FakeBackend {
     ) -> Result<TimeRequestView, ApiError> {
         guardian::create_time_request(self, client_ip, new)
     }
+    async fn auth_required(&self) -> Result<bool, ApiError> {
+        Ok(self.lock().has_users)
+    }
     async fn login(&self, username: String, password: String) -> Result<SessionView, ApiError> {
         auth::login(self, username, password)
     }
@@ -297,8 +300,9 @@ impl Backend for FakeBackend {
         user_id: i64,
         current: String,
         new: String,
+        keep_session_token: Option<String>,
     ) -> Result<(), ApiError> {
-        auth::change_password(self, user_id, current, new)
+        auth::change_password(self, user_id, current, new, keep_session_token)
     }
     async fn wireguard(&self) -> Result<WireguardView, ApiError> {
         wireguard::get(self)

@@ -36,8 +36,10 @@ pub(crate) struct FakeState {
     pub(super) next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
+    pub(crate) has_users: bool,
     pub(crate) logout_calls: Vec<String>,
     pub(crate) password_changes: Vec<(i64, String, String)>,
+    pub(crate) last_password_change_token: Option<String>,
     pub(crate) refresh_count: usize,
     pub(crate) last_query_log: Option<QueryLogQuery>,
     pub(crate) last_stats: Option<StatsQuery>,
@@ -95,8 +97,10 @@ impl FakeBackend {
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
+                has_users: false,
                 logout_calls: Vec::new(),
                 password_changes: Vec::new(),
+                last_password_change_token: None,
                 refresh_count: 0,
                 last_query_log: None,
                 last_stats: None,
@@ -132,6 +136,9 @@ impl FakeBackend {
     }
     pub(crate) fn set_encryption_apply_error(&self, error: Option<ApiError>) {
         self.lock().encryption_apply_error = error;
+    }
+    pub(crate) fn set_has_users(&self, value: bool) {
+        self.lock().has_users = value;
     }
 
     pub(super) fn lock(&self) -> MutexGuard<'_, FakeState> {

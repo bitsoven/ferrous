@@ -271,6 +271,7 @@ async fn update_rejects_malformed_json() {
     let request = Request::builder()
         .method(Method::PUT)
         .uri("/api/dhcp")
+        .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from("{not json"))
         .expect("request");
