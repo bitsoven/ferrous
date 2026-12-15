@@ -2,6 +2,7 @@ use async_trait::async_trait;
 
 use crate::{
     ApiError, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
+    DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView,
     GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
     NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
     ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
@@ -77,4 +78,18 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError>;
+    async fn dhcp(&self) -> Result<DhcpView, ApiError>;
+    async fn update_dhcp_settings(&self, input: DhcpSettingsInput) -> Result<DhcpView, ApiError>;
+    async fn dhcp_leases(&self) -> Result<Vec<DhcpLeaseView>, ApiError>;
+    async fn dhcp_static_leases(&self) -> Result<Vec<DhcpStaticLeaseView>, ApiError>;
+    async fn add_dhcp_static_lease(
+        &self,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError>;
+    async fn patch_dhcp_static_lease(
+        &self,
+        id: i64,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError>;
+    async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError>;
 }

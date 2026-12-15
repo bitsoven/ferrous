@@ -69,6 +69,12 @@ where
     let handler: Arc<dyn crate::wg::DnsResolver> = forwarder.clone();
     let wireguard = crate::wg_manager::WireguardManager::new(Arc::clone(&store), handler);
     wireguard.reload().await.map_err(Error::Config)?;
+    let dhcp = crate::dhcp::DhcpManager::new(Arc::clone(&store));
+    if let Err(err) = dhcp.reload().await {
+        // A missing CAP_NET_BIND_SERVICE or busy port must not stop DNS/admin;
+        // the API reports the endpoint as not running.
+        tracing::warn!(error = %err, "DHCP server did not start");
+    }
     let admin = listeners::start_api(
         &config,
         store,
@@ -76,6 +82,7 @@ where
         Arc::clone(&cache),
         Arc::clone(&guardian),
         Arc::clone(&wireguard),
+        Arc::clone(&dhcp),
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
 
@@ -87,6 +94,7 @@ where
     // writer can be flushed rather than abandoned.
     drop(server);
     wireguard.stop().await;
+    dhcp.stop().await;
     listeners::stop_api(admin).await;
     listeners::finish(&cache, query_log);
     Ok(())

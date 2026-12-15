@@ -62,6 +62,12 @@ cache_capacity = 10000
 # api_token = "replace-with-a-long-random-token"
 # ui_dir = "ui/dist"
 
+# DHCPv4 server (optional) is configured entirely in the UI/API (`/api/dhcp`):
+# enabled flag, listen address (default 0.0.0.0:67), dynamic range, subnet mask,
+# gateway, lease time and advertised DNS servers. It requires UDP 67 (root or
+# CAP_NET_BIND_SERVICE) and is IPv4 only. No config keys are needed; the lease
+# files below are only for passively importing an external DHCP server's leases.
+#
 # Devices. Passive inventory for the Devices tab: DHCP lease files, kernel
 # neighbor table (Linux), query log, clients and WireGuard peers are merged in
 # memory; no active network scanning or PTR lookups. When empty, existing common

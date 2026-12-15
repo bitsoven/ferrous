@@ -7,6 +7,7 @@ use async_trait::async_trait;
 
 pub(crate) mod auth;
 mod devices;
+mod dhcp;
 mod fixtures;
 mod guardian;
 mod query;
@@ -17,6 +18,7 @@ use fixtures::{seed_client, seed_list, seed_time_request};
 
 use crate::{
     ApiError, Backend, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
+    DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView,
     GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
     NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
     ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
@@ -32,6 +34,9 @@ pub(crate) struct FakeState {
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
+    dhcp: DhcpView,
+    dhcp_leases: Vec<DhcpLeaseView>,
+    dhcp_static_leases: Vec<DhcpStaticLeaseView>,
     devices: Vec<DeviceView>,
     next_id: i64,
     pub(crate) password: String,
@@ -43,6 +48,7 @@ pub(crate) struct FakeState {
     pub(crate) last_stats: Option<StatsQuery>,
     pub(crate) last_time_request_query: Option<TimeRequestQuery>,
     pub(crate) last_wireguard_update: Option<WireguardSettingsUpdate>,
+    pub(crate) last_dhcp_update: Option<DhcpSettingsInput>,
     pub(crate) wireguard_settings_error: Option<ApiError>,
     pub(crate) update: UpdateView,
     pub(crate) update_error: Option<ApiError>,
@@ -70,6 +76,9 @@ impl FakeBackend {
                     seed_time_request(3, "pending", None),
                 ],
                 wireguard: wireguard::seed(),
+                dhcp: dhcp::seed_settings(),
+                dhcp_leases: dhcp::seed_leases(),
+                dhcp_static_leases: dhcp::seed_static_leases(),
                 devices: devices::seed(),
                 next_id: 100,
                 password: "secret".into(),
@@ -81,6 +90,7 @@ impl FakeBackend {
                 last_stats: None,
                 last_time_request_query: None,
                 last_wireguard_update: None,
+                last_dhcp_update: None,
                 wireguard_settings_error: None,
                 update: UpdateView {
                     current_version: "0.0.0-test".into(),
@@ -378,5 +388,33 @@ impl Backend for FakeBackend {
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError> {
         wireguard::update_settings(self, update)
+    }
+    async fn dhcp(&self) -> Result<DhcpView, ApiError> {
+        dhcp::get(self)
+    }
+    async fn update_dhcp_settings(&self, input: DhcpSettingsInput) -> Result<DhcpView, ApiError> {
+        dhcp::update_settings(self, input)
+    }
+    async fn dhcp_leases(&self) -> Result<Vec<DhcpLeaseView>, ApiError> {
+        dhcp::leases(self)
+    }
+    async fn dhcp_static_leases(&self) -> Result<Vec<DhcpStaticLeaseView>, ApiError> {
+        dhcp::static_leases(self)
+    }
+    async fn add_dhcp_static_lease(
+        &self,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        dhcp::add_static(self, input)
+    }
+    async fn patch_dhcp_static_lease(
+        &self,
+        id: i64,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        dhcp::patch_static(self, id, input)
+    }
+    async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError> {
+        dhcp::delete_static(self, id)
     }
 }

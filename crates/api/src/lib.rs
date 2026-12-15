@@ -3,6 +3,7 @@
 
 mod auth;
 mod backend;
+mod dhcp;
 mod dto;
 mod error;
 mod guardian;
@@ -17,7 +18,8 @@ mod tests;
 pub use backend::Backend;
 pub use dto::{
     ClientPatch, ClientServicesUpdate, ClientView, CountItem, DEVICE_TYPES, DayStat, DevicePatch,
-    DeviceView, EnabledService, GuardianPatch, GuardianView, ListPatch, ListView, LoginRequest,
+    DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView,
+    DhcpView, EnabledService, GuardianPatch, GuardianView, ListPatch, ListView, LoginRequest,
     NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, PasswordChange, QueryEntry,
     QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceSchedule, ServiceView,
     ServicesUpdate, SessionResponse, SessionView, StatsQuery, StatsView, StatusView,

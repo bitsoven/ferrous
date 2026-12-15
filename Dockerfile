@@ -33,7 +33,7 @@ COPY --from=builder /src/target/release/ferrous /usr/local/bin/ferrous
 COPY --from=ui /ui/dist /usr/share/ferrous/ui
 
 VOLUME ["/data"]
-EXPOSE 5353/udp 5353/tcp 5301/tcp 51820/udp
+EXPOSE 5353/udp 5353/tcp 5301/tcp 51820/udp 67/udp
 USER 10001:10001
 
 # Healthy when the admin API answers (401 counts: api_token is set) or, when

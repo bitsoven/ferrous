@@ -12,9 +12,11 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 
 mod clients;
 mod devices;
+mod dhcp;
 mod services;
 
 pub use devices::DeviceMeta;
+pub use dhcp::{DhcpLeaseRow, DhcpSettingsRow, DhcpStaticLeaseRow};
 pub use services::ServiceBlockRow;
 
 use crate::error::{Error, Result};
@@ -111,6 +113,7 @@ impl Store {
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
         devices::migrate(&conn).map_err(sql_error)?;
+        dhcp::migrate(&conn).map_err(sql_error)?;
         // `<state_db>.cache/` keeps snapshots next to the database they belong to.
         let cache_dir = path.map(|path| {
             let mut name = path.as_os_str().to_os_string();

@@ -11,6 +11,7 @@ use tracing::info;
 
 use crate::cache::Cache;
 use crate::config::Config;
+use crate::dhcp::DhcpManager;
 use crate::error::{Error, Result};
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -180,6 +181,7 @@ pub(crate) fn start_api(
     cache: Arc<Mutex<Cache>>,
     guardian: Arc<Guardian>,
     wireguard: Arc<WireguardManager>,
+    dhcp: Arc<DhcpManager>,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -221,6 +223,7 @@ pub(crate) fn start_api(
             alert_categories: config.alert_categories.clone(),
             alert_webhook_configured: config.alert_webhook.is_some(),
             wireguard,
+            dhcp,
             devices,
         },
     )?);

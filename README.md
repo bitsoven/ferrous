@@ -34,8 +34,22 @@ truncation.
   extra CA roots. DoT opens a fresh TLS connection per query (documented
   shortcut); reuse is not implemented yet.
 - not implemented: DoQ upstream (no stable hickory 0.26 client; unverifiable
-  here) and the optional DHCP server (no consumer of client identity until
-  per-client config).
+  here).
+
+**DHCP server (IPv4, optional)**
+- built-in DHCPv4 server managed entirely in the UI/API: enable/disable, listen
+  address (default `0.0.0.0:67`), dynamic range, subnet mask, gateway, lease
+  time and advertised DNS servers (empty list advertises Ferrous itself).
+- DISCOVER/OFFER, REQUEST/ACK/NAK (selecting, renewing, rebinding and
+  INIT-REBOOT, with server-identifier checks), RELEASE, DECLINE (addresses are
+  avoided for one hour) and INFORM. Static MAC to IP reservations, duplicate
+  requests are idempotent, and the pool scan is bounded.
+- leases persist in SQLite, survive restarts and merge into the Devices
+  inventory with source `dhcp` (hostname, IP, MAC and expiry). Settings apply
+  live without restarting DNS; a bind failure is logged and the API reports
+  `running: false` while DNS keeps serving.
+- IPv4 only: no DHCPv6. Port 67 needs root or `CAP_NET_BIND_SERVICE`; Docker
+  publishes it as `67:67/udp`.
 
 **Admin API and UI**
 - axum REST API (`crates/api`): status, list CRUD + refresh, client CRUD with
@@ -146,7 +160,8 @@ limit 20'`. Blocked queries are logged with `blocked = 1`.
 
 The Devices tab builds its inventory passively, so on a Linux host the Pi must
 share the LAN's broadcast domain with the devices for ARP/NDP MAC addresses to
-appear. To surface hostnames, MACs and lease expiry from DHCP, point
+appear. Leases served by Ferrous's own DHCP server are included automatically;
+to merge an external server's leases, point
 `dhcp_lease_files` at your dnsmasq/ISC/Kea lease file (when unset, the common
 paths `/var/lib/misc/dnsmasq.leases`, `/var/lib/dhcp/dhcpd.leases` and
 `/var/lib/kea/kea-leases4.csv` are tried if present). Devices routed through
@@ -278,7 +293,9 @@ warnings instead of being dropped silently.
   banner in the sidebar, and the Dashboard card's **Check for updates** button
   re-checks on demand.
 - **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
-  and data, and note that port 53 may be taken by `systemd-resolved`.
+  and data, and note that port 53 may be taken by `systemd-resolved`. DHCP is
+  optional; publish `67:67/udp` when it is enabled in the UI (drop the mapping
+  otherwise).
 - **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,
   `StateDirectory=ferrous`).
 - **Release builds**: `scripts/release.sh` builds static musl binaries for
@@ -290,7 +307,7 @@ warnings instead of being dropped silently.
 
 ## Deliberately absent
 
-Upstream DoQ, DHCP, and WireGuard full-tunnel (exit-node) mode. They are left
+Upstream DoQ, DHCPv6, and WireGuard full-tunnel (exit-node) mode. They are left
 out deliberately (RULES §6).
 
 ## License
