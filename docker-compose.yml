@@ -13,8 +13,12 @@ services:
       # host side (e.g. "5353:5353").
       - "53:5353/udp"
       - "53:5353/tcp"
-      # Admin UI + REST API
-      - "5301:5301/tcp"
+      # Admin UI + REST API. Loopback-only on the host by default; reach it
+      # through an SSH tunnel or a local HTTPS reverse proxy. To expose it on
+      # the LAN, opt in by changing this to "5301:5301/tcp" only behind an
+      # HTTPS reverse proxy (set api_cookie_secure = true) or a trusted
+      # network with login/token enforcement.
+      - "127.0.0.1:5301:5301/tcp"
       # Embedded WireGuard DNS endpoint (optional; drop if [wireguard] is unused)
       - "51820:51820/udp"
       # Built-in DHCPv4 server (optional; enable/configure it in the UI/API and
@@ -34,7 +38,8 @@ volumes:
   ferrous-data:
 
 # Example ./ferrous.toml for this container (paths under /data; the image ships
-# the UI at /usr/share/ferrous/ui; API on 0.0.0.0 requires api_token):
+# the UI at /usr/share/ferrous/ui; API on 0.0.0.0 requires at least one user
+# account or api_token):
 #
 #   listen = ["0.0.0.0:5353"]   # published as host 53 by the mapping above
 #   upstream = ["1.1.1.1:53", "9.9.9.9:53"]
@@ -44,6 +49,8 @@ volumes:
 #   api_listen = "0.0.0.0:5301"
 #   api_token = "replace-with-a-long-random-token"   # optional, for scripts
 #   ui_dir = "/usr/share/ferrous/ui"
+#   # Set when the admin UI is served over HTTPS (reverse proxy):
+#   # api_cookie_secure = true
 #
 #   # DHCPv4 is configured entirely in the UI/API (listen defaults to
 #   # 0.0.0.0:67; publish 67/udp above when it is enabled). No config keys.
@@ -59,9 +66,14 @@ volumes:
 #
 # The UI logs in with a username/password. Create the first user with:
 #   docker compose run --rm ferrous users add --state-db /data/state.db --username admin
+# If the container started before the first user existed, it runs the API in
+# open mode; restart it after creating the user so login is enforced.
 #
-# To expose the admin UI only on host loopback, publish "127.0.0.1:5301:5301";
-# api_listen inside the container must still be 0.0.0.0:5301 and therefore
-# still needs api_token. ufw/firewalld must allow 51820/udp for WireGuard.
+# The admin UI is published on host loopback only by default. To expose it on
+# the LAN, change the port mapping to "5301:5301/tcp", put it behind an HTTPS
+# reverse proxy, and set api_cookie_secure = true in ferrous.toml (or only on a
+# trusted network with login/token enforcement). api_listen inside the container
+# stays 0.0.0.0:5301 and requires a user account or api_token.
+# ufw/firewalld must allow 51820/udp for WireGuard.
 # The container clock/timezone sets local midnight for Guardian quotas unless
 # /etc/localtime is mounted read-only from the host.

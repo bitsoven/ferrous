@@ -3,6 +3,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
 #
+# Prefer downloading the versioned install.sh (or tarball) from a GitHub release
+# over piping the moving main branch to a root shell; releases publish SHA-256
+# checksums (they are not signed yet).
+#
 # Installs a static binary + admin UI, writes a starter config, creates a system
 # user and (when systemd is present) a hardened service. Linux only.
 set -eu
@@ -28,6 +32,11 @@ Usage: install.sh [options]
 
 Run as root (or with sudo) for a system install:
   curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
+
+Prefer downloading install.sh from a versioned GitHub release (or the release
+tarball) and running it locally; piping the moving main branch to sudo sh is a
+convenience, not the recommended path. Release checksums are SHA-256 only
+and are not signed yet.
 EOF
 }
 
@@ -199,11 +208,18 @@ mkdir -p "$bin_dir" "$ui_dir" "$config_dir" "$state_dir"
 cp "$tmp/unpacked/ferrous" "$bin_dir/ferrous"
 chmod 0755 "$bin_dir/ferrous"
 cp -R "$tmp/unpacked/ui/." "$ui_dir/"
+# The service user must be able to traverse the share dir and read the UI,
+# even when the installer runs under a restrictive umask.
+chmod 0755 "$share_dir" "$ui_dir"
+chmod -R a+rX "$ui_dir"
 if [ -f "$tmp/unpacked/update.sh" ]; then
   cp "$tmp/unpacked/update.sh" "$bin_dir/ferrous-update"
   chmod 0755 "$bin_dir/ferrous-update"
 fi
 
+# State holds the SQLite DBs (users, sessions, WireGuard keys, query log):
+# private to the service user, never world-readable.
+chmod 0700 "$state_dir"
 if id ferrous >/dev/null 2>&1; then
   chown -R ferrous:ferrous "$state_dir" 2>/dev/null || true
 fi
@@ -221,17 +237,30 @@ ui_dir = "${ui_dir}"
 
 # The admin API/UI is loopback-only until an account exists. Create one with
 #   sudo ferrous users add --state-db ${state_dir}/state.db --username admin
-# then change api_listen to "0.0.0.0:5301" and restart to use the UI from
-# another machine (a username/password login is then required).
+# then restart the service (systemctl restart ferrous) so the already-running
+# API stops serving in open mode and requires login.
+#
+# Keep the admin UI on loopback (use an SSH tunnel) or put it behind an HTTPS
+# reverse proxy; set api_cookie_secure = true when served over HTTPS. Exposing
+# api_listen on a LAN address is opt-in and needs a user account or api_token.
 api_listen = "127.0.0.1:5301"
+# api_cookie_secure = true
 EOF
   echo "==> wrote starter config $config_file"
 else
   echo "==> keeping existing config $config_file"
 fi
 if [ "$root" = 1 ]; then
-  chown root:ferrous "$config_file" 2>/dev/null || true
-  chmod 0640 "$config_file" 2>/dev/null || true
+  chmod 0750 "$config_dir" 2>/dev/null || true
+  chown root:ferrous "$config_dir" 2>/dev/null || true
+  if chown root:ferrous "$config_file" 2>/dev/null; then
+    chmod 0640 "$config_file" 2>/dev/null || true
+  else
+    chmod 0600 "$config_file" 2>/dev/null || true
+    echo "install.sh: warning: could not set $config_file to root:ferrous; left it 0600 (service may not be able to read it)" >&2
+  fi
+else
+  chmod 0600 "$config_file" 2>/dev/null || true
 fi
 
 # --- service -------------------------------------------------------------------
@@ -243,10 +272,12 @@ if [ "$service" = 1 ]; then
     cat >"$unit" <<'EOF'
 [Unit]
 Description=Ferrous DNS filter
+Documentation=https://github.com/bitsoven/Ferrous
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=simple
 User=ferrous
 Group=ferrous
 ExecStart=/usr/local/bin/ferrous --config /etc/ferrous/ferrous.toml
@@ -257,11 +288,15 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ProtectClock=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+UMask=0077
 StateDirectory=ferrous
+StateDirectoryMode=0700
 ReadWritePaths=/var/lib/ferrous
 Restart=on-failure
 RestartSec=2
@@ -291,6 +326,16 @@ if [ "$bin_dir" = "/usr/local/bin" ]; then
 else
   update_cmd="$bin_dir/ferrous-update"
 fi
+if [ "$service" = 1 ]; then
+  restart_cmd="sudo systemctl restart ferrous"
+else
+  restart_cmd="restart the ferrous process"
+fi
+if [ "$root" = 1 ]; then
+  config_perm_hint="keep $config_file root:ferrous 0640"
+else
+  config_perm_hint="keep $config_file mode 0600"
+fi
 
 cat <<EOF
 
@@ -299,10 +344,14 @@ Ferrous $VERSION installed.
 Next steps:
   1. Create the admin account:
        $add_user_cmd
-  2. Use the UI:
+     Then restart so the running API stops using open mode and requires login:
+       $restart_cmd
+  2. Use the UI (keep it on loopback or behind an HTTPS reverse proxy):
        - loopback: ssh -L 5301:127.0.0.1:5301 <host>, then open http://127.0.0.1:5301/
-       - LAN: change api_listen to "0.0.0.0:5301" in $config_file and restart
-         (login is required; keep the file root:ferrous 0640 or add an api_token)
+       - remote: expose it only via an HTTPS reverse proxy and set
+         api_cookie_secure = true in $config_file
+       - plain LAN HTTP is opt-in: change api_listen to "0.0.0.0:5301" and
+         restart (login is required; $config_perm_hint)
   3. Point your devices/router at this host on port 53.
   4. Update later (binary + UI, checks GitHub first):
        $bin_dir/ferrous-update --check    # report installed vs latest

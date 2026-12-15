@@ -55,10 +55,17 @@ cache_capacity = 10000
 # Admin UI + REST API (Phase 3).
 # state_db persists lists and clients; it is required for the API (unset means
 # in-memory state, API disabled). Build the UI first: cd ui && npm ci && npm run build
+# Keep state files in a 0700 directory owned by the service user (the systemd
+# unit sets UMask=0077 and StateDirectoryMode=0700).
 # state_db = "/var/lib/ferrous/state.db"
 # api_listen = "127.0.0.1:5301"
-# A non-loopback api_listen needs api_token or a user account
-# (`ferrous users add --state-db <path> --username admin`).
+# Keep the admin UI on loopback (SSH tunnel) or behind an HTTPS reverse proxy;
+# set api_cookie_secure = true when served over HTTPS so the session cookie is
+# marked Secure. A non-loopback api_listen needs api_token or a user account
+# (`ferrous users add --state-db <path> --username admin`); after creating the
+# first user while the API is running in open mode, restart Ferrous so login is
+# enforced.
+# api_cookie_secure = true
 # api_token = "replace-with-a-long-random-token"
 # ui_dir = "ui/dist"
 

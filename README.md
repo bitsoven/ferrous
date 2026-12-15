@@ -289,8 +289,14 @@ working for scripts.
 
 A non-loopback `api_listen` refuses to start unless there is at least one user
 or an `api_token`. With neither, the API is usable only from loopback and logs a
-warning. `api_token` remains supported as a bearer token for scripts and
-automation; the UI uses the session cookie and never stores the token.
+warning. Keep the admin UI on loopback (for example through an SSH tunnel) or put
+it behind an HTTPS reverse proxy; set `api_cookie_secure = true` when served over
+HTTPS so the session cookie carries the `Secure` attribute (default is `false`
+for local HTTP). Creating the first user while the API is already running in
+open mode takes effect after a restart (`systemctl restart ferrous`, or restart
+the container/process) so login becomes required. `api_token` remains supported
+as a bearer token for scripts and automation; the UI uses the session cookie and
+never stores the token.
 
 Guardian Mode lives in the same UI: the Guardian tab has the household pause
 switch, alert info and pending time requests; per-client pause toggles and
@@ -538,31 +544,48 @@ the whole import unless the YAML itself is unparseable.
   curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
   ```
 
-  Pass flags through `sh -s --` (for example
-  `... | sudo sh -s -- --version v0.1.0`), or download both the tarball and
-  `install.sh` from [releases](https://github.com/bitsoven/ferrous/releases),
-  which is the option to prefer for anything long-lived.
+  Prefer downloading the versioned `install.sh` (or the tarball) from
+  [releases](https://github.com/bitsoven/ferrous/releases) and inspecting it
+  before running it with sudo; piping the moving `main` branch to a root shell is
+  only a convenience. Pass flags through `sh -s --` when piping (for example
+  `... | sudo sh -s -- --version v0.1.0`). Releases publish `SHA256SUMS`
+  (SHA-256 integrity only; they are not signed yet).
+
+  Root installs keep the config `0640 root:ferrous`, the state directory
+  `0700 ferrous:ferrous` and UI files readable by the service; non-root installs
+  use `0600` for the config and `0700` for the state directory. The systemd unit
+  sets `UMask=0077` and `StateDirectoryMode=0700`. After creating the first admin
+  user on a running service, restart it (`sudo systemctl restart ferrous`) so
+  the API stops serving in open mode and requires login.
 - **Updating**: the installer also installs `ferrous-update`, which asks GitHub
   for the latest release and, if it is newer than the installed binary,
-  downloads that release, verifies `SHA256SUMS`, replaces the binary and UI and
-  restarts the service (config and state are untouched).
+  downloads that release, verifies `SHA256SUMS`, stages the new binary, UI,
+  updater and unit on the same filesystem, swaps them in via rename, restarts
+  the service, verifies the installed version and rolls back if any step fails
+  (config and state are untouched).
 
   ```sh
   ferrous-update --check     # installed vs latest, changes nothing
   sudo ferrous-update        # update when a newer release exists
   ```
 
-  On an install that predates `ferrous-update`, run the updater directly:
-  `curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh`.
+  On an install that predates `ferrous-update`, prefer downloading `update.sh`
+  from the matching release tag (or the tarball) over piping
+  `https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh` to sudo.
   The UI checks GitHub on load too: a newer release shows an "Update available"
   banner in the sidebar, and the Dashboard card's **Check for updates** button
   re-checks on demand.
 - **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
-  and data, and note that port 53 may be taken by `systemd-resolved`. DHCP is
-  optional; publish `67:67/udp` when it is enabled in the UI (drop the mapping
-  otherwise).
-- **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,
-  `StateDirectory=ferrous`).
+  and data, and note that port 53 may be taken by `systemd-resolved`. The admin
+  UI is published on host loopback (`127.0.0.1:5301:5301`) by default; expose it
+  to the LAN only behind an HTTPS reverse proxy (with `api_cookie_secure = true`)
+  or on a trusted network with login/token enforcement. DHCP is optional;
+  publish `67:67/udp` when it is enabled in the UI (drop the mapping otherwise).
+- **systemd**: `packaging/ferrous.service` (hardened unit with `UMask=0077`,
+  `StateDirectory=ferrous`, `StateDirectoryMode=0700`, `ProtectClock=yes`,
+  `RestrictSUIDSGID=yes`, and only `CAP_NET_BIND_SERVICE`). Keep the admin UI on
+  loopback or behind an HTTPS reverse proxy; set `api_cookie_secure = true`
+  behind HTTPS.
 - **Release builds**: `scripts/release.sh` builds static musl binaries for
   `x86_64`, `aarch64` (Pi 3/4/5, Zero 2 W 64-bit), `armv7` and `armv6` (Pi Zero /
   Zero W, Pi 1); CI runs the same

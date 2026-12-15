@@ -6,7 +6,7 @@ FROM scratch AS ui
 COPY ui/dist /ui/dist
 
 # Static musl binary. On rust:1-alpine the host target is x86_64-unknown-linux-musl.
-FROM rust:1-alpine AS builder
+FROM rust:1-alpine@sha256:2f8c15e04967a212aa08ed42123f793030e0db65b3d5da840b54cc48ef4bd51b AS builder
 # musl-dev/gcc/make compile bundled SQLite (libsqlite3-sys) and ring's C/assembly.
 RUN apk add --no-cache musl-dev gcc make
 WORKDIR /src
@@ -15,7 +15,7 @@ COPY crates ./crates
 RUN cargo build --release --locked \
     && strip target/release/ferrous
 
-FROM alpine:3 AS runtime
+FROM alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 # ca-certificates is all TLS upstreams (DoT/DoH) need at runtime. busybox
 # provides sh, wget and the applets used by the healthcheck.
 RUN apk add --no-cache ca-certificates \
@@ -36,10 +36,13 @@ VOLUME ["/data"]
 EXPOSE 5353/udp 5353/tcp 5301/tcp 51820/udp 67/udp
 USER 10001:10001
 
-# Healthy when the admin API answers (401 counts: api_token is set) or, when
-# the API is disabled (port closed), when the binary still runs.
+# Healthy when the admin API answers the public session probe (GET
+# /api/auth/session returns 200 in both open and login modes). This expects the
+# API to be enabled in the mounted config (state_db + api_listen); a container
+# with the API intentionally disabled reports unhealthy, so override the
+# healthcheck (--health-cmd / compose healthcheck.test) if that is intended.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD sh -c 'wget -T 3 -q -O /dev/null http://127.0.0.1:5301/api/status 2>/dev/null; rc=$?; [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ] || ferrous --help >/dev/null 2>&1'
+  CMD wget -T 3 -q -O /dev/null http://127.0.0.1:5301/api/auth/session
 
 ENTRYPOINT ["/usr/local/bin/ferrous"]
 CMD ["--config", "/etc/ferrous/ferrous.toml"]

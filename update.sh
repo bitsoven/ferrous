@@ -6,6 +6,10 @@
 #
 # Standalone (no prior install needed):
 #   curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh
+#
+# Prefer downloading the versioned update.sh (or tarball) from a GitHub release
+# over piping the moving main branch to a root shell; releases publish SHA-256
+# checksums (they are not signed yet).
 set -eu
 
 REPO="bitsoven/ferrous"
@@ -22,8 +26,9 @@ usage() {
 Usage: ferrous-update [options]
 
 Checks the latest Ferrous release on GitHub and, when it is newer than the
-installed binary, downloads it, verifies SHA256SUMS, replaces the binary and
-admin UI, and restarts the systemd service.
+installed binary, downloads it, verifies SHA256SUMS, stages the new binary, admin
+UI, updater and unit, swaps them in with rollback on failure, and restarts the
+systemd service.
 
   --check            Only report installed and latest versions; change nothing
   --version vX.Y.Z   Compare against / install this release instead of latest
@@ -33,6 +38,8 @@ admin UI, and restarts the systemd service.
   -h, --help         Show this help
 
 Run --check without sudo; updating a system install needs root.
+Prefer running the copy from a versioned GitHub release over piping main to sh;
+release checksums are SHA-256 only and not signed.
 EOF
 }
 
@@ -96,6 +103,8 @@ else
   share_dir="$PREFIX/share/ferrous"
 fi
 ui_dir="$share_dir/ui"
+unit_dir="/etc/systemd/system"
+unit_file="$unit_dir/ferrous.service"
 
 # --- platform ------------------------------------------------------------------
 os=$(uname -s 2>/dev/null || echo unknown)
@@ -193,44 +202,168 @@ tar -C "$tmp/unpacked" -xzf "$tmp/$name"
 [ -x "$tmp/unpacked/ferrous" ] || die "archive has no ferrous binary"
 [ -f "$tmp/unpacked/ui/index.html" ] || die "archive has no admin UI (ui/index.html)"
 
-# --- install -------------------------------------------------------------------
-echo "==> installing v$latest"
+# --- staging & rollback setup --------------------------------------------------
 mkdir -p "$bin_dir" "$share_dir"
 
-# Rename over the running binary; overwriting it in place fails with ETXTBSY.
-cp "$tmp/unpacked/ferrous" "$bin_dir/.ferrous.update"
-chmod 0755 "$bin_dir/.ferrous.update"
-mv -f "$bin_dir/.ferrous.update" "$bin_dir/ferrous"
+new_bin="$bin_dir/.ferrous.new.$$"
+prev_bin="$bin_dir/.ferrous.prev.$$"
+new_update="$bin_dir/.ferrous-update.new.$$"
+prev_update="$bin_dir/.ferrous-update.prev.$$"
+new_ui="$share_dir/.ferrous-ui.new.$$"
+prev_ui="$share_dir/.ferrous-ui.prev.$$"
+failed_ui="$share_dir/.ferrous-ui.failed.$$"
+new_unit="$unit_dir/.ferrous.service.new.$$"
+prev_unit="$unit_dir/.ferrous.service.prev.$$"
 
-rm -rf "$ui_dir"
-mkdir -p "$ui_dir"
-cp -R "$tmp/unpacked/ui/." "$ui_dir/"
+swapping=0
+had_ui=0
+had_update=0
+have_new_update=0
+have_new_unit=0
+bin_swapped=0
+ui_saved=0
+ui_installed=0
+update_swapped=0
+update_installed=0
+unit_swapped=0
+use_systemd=0
 
+if [ -d "$ui_dir" ]; then
+  had_ui=1
+fi
+if [ -f "$bin_dir/ferrous-update" ]; then
+  had_update=1
+fi
 if [ -f "$tmp/unpacked/update.sh" ]; then
-  cp "$tmp/unpacked/update.sh" "$bin_dir/.ferrous-update.update"
-  chmod 0755 "$bin_dir/.ferrous-update.update"
-  mv -f "$bin_dir/.ferrous-update.update" "$bin_dir/ferrous-update"
+  have_new_update=1
+fi
+if [ "$PREFIX" = "/usr/local" ] && [ -f "$unit_file" ] && have systemctl; then
+  use_systemd=1
+  if [ -f "$tmp/unpacked/ferrous.service" ]; then
+    have_new_unit=1
+  fi
 fi
 
-if [ -f /etc/systemd/system/ferrous.service ] && [ "$PREFIX" = "/usr/local" ] && have systemctl; then
-  # Release units carry policy updates (e.g. AF_NETLINK for device discovery).
-  if [ -f "$tmp/unpacked/ferrous.service" ]; then
-    cp "$tmp/unpacked/ferrous.service" /etc/systemd/system/ferrous.service
-    chmod 0644 /etc/systemd/system/ferrous.service
+rollback() {
+  set +e
+  trap '' INT TERM HUP
+  echo "ferrous-update: rolling back to v$installed" >&2
+  if [ "$unit_swapped" = 1 ] && [ -f "$prev_unit" ]; then
+    mv -f "$prev_unit" "$unit_file" || echo "ferrous-update: warning: could not restore $unit_file from $prev_unit" >&2
+  fi
+  if [ "$bin_swapped" = 1 ] && [ -f "$prev_bin" ]; then
+    mv -f "$prev_bin" "$bin_dir/ferrous" || echo "ferrous-update: warning: could not restore $bin_dir/ferrous from $prev_bin" >&2
+  fi
+  if [ -f "$prev_update" ]; then
+    mv -f "$prev_update" "$bin_dir/ferrous-update" || echo "ferrous-update: warning: could not restore $bin_dir/ferrous-update from $prev_update" >&2
+  elif [ "$update_installed" = 1 ]; then
+    rm -f "$bin_dir/ferrous-update" || true
+  fi
+  if [ "$ui_installed" = 1 ] && [ -e "$ui_dir" ]; then
+    if ! mv "$ui_dir" "$failed_ui"; then
+      rm -rf "$ui_dir" || true
+    fi
+  fi
+  if [ "$ui_saved" = 1 ] && [ -d "$prev_ui" ]; then
+    mv "$prev_ui" "$ui_dir" || echo "ferrous-update: warning: could not restore $ui_dir from $prev_ui" >&2
+  fi
+  rm -rf "$failed_ui" || true
+  if [ "$use_systemd" = 1 ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+    if ! systemctl restart ferrous; then
+      echo "ferrous-update: warning: old service failed to restart; check: journalctl -u ferrous -n 30" >&2
+    fi
   fi
-  if systemctl restart ferrous; then
-    echo "==> ferrous service restarted"
-  else
-    echo "ferrous-update: warning: service restart failed; check: journalctl -u ferrous -n 30" >&2
+}
+
+cleanup() {
+  rc=$?
+  set +e
+  # Reset EXIT, HUP, INT and TERM traps with POSIX signal numbers.
+  trap - 0 1 2 15
+  if [ "$swapping" = 1 ]; then
+    rollback
   fi
+  rm -rf "$tmp" || true
+  rm -f "$new_bin" "$new_update" "$new_unit" || true
+  rm -rf "$new_ui" "$failed_ui" || true
+  if [ "$swapping" = 0 ]; then
+    rm -f "$prev_bin" "$prev_update" "$prev_unit" || true
+    rm -rf "$prev_ui" || true
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# --- stage on the same filesystem as the targets -------------------------------
+echo "==> staging v$latest"
+cp "$tmp/unpacked/ferrous" "$new_bin" || die "could not stage binary (disk full?)"
+chmod 0755 "$new_bin" || die "could not chmod staged binary"
+if [ "$have_new_update" = 1 ]; then
+  cp "$tmp/unpacked/update.sh" "$new_update" || die "could not stage updater (disk full?)"
+  chmod 0755 "$new_update" || die "could not chmod staged updater"
+fi
+mkdir -p "$new_ui" || die "could not create staged UI directory (disk full?)"
+cp -R "$tmp/unpacked/ui/." "$new_ui/" || die "could not stage admin UI (disk full?)"
+chmod -R a+rX "$new_ui" || die "could not set staged UI permissions"
+if [ "$have_new_unit" = 1 ]; then
+  cp "$tmp/unpacked/ferrous.service" "$new_unit" || die "could not stage systemd unit (disk full?)"
+  chmod 0644 "$new_unit" || die "could not chmod staged systemd unit"
+fi
+
+# --- install: swap via rename on the same filesystem ---------------------------
+echo "==> installing v$latest"
+swapping=1
+
+bin_swapped=1
+mv "$bin_dir/ferrous" "$prev_bin" || die "could not back up current binary"
+mv "$new_bin" "$bin_dir/ferrous" || die "could not install new binary"
+
+if [ "$had_ui" = 1 ]; then
+  ui_saved=1
+  mv "$ui_dir" "$prev_ui" || die "could not back up admin UI"
+  ui_installed=1
+  mv "$new_ui" "$ui_dir" || die "could not install admin UI"
 else
-  echo "==> restart the ferrous process to run v$latest"
+  ui_installed=1
+  mv "$new_ui" "$ui_dir" || die "could not install admin UI"
+fi
+
+if [ "$have_new_update" = 1 ]; then
+  if [ "$had_update" = 1 ]; then
+    update_swapped=1
+    mv "$bin_dir/ferrous-update" "$prev_update" || die "could not back up updater"
+  fi
+  update_installed=1
+  mv "$new_update" "$bin_dir/ferrous-update" || die "could not install updater"
+fi
+
+if [ "$have_new_unit" = 1 ]; then
+  unit_swapped=1
+  mv "$unit_file" "$prev_unit" || die "could not back up systemd unit"
+  mv "$new_unit" "$unit_file" || die "could not install systemd unit"
+fi
+
+if [ "$use_systemd" = 1 ]; then
+  # Release units carry policy updates (e.g. AF_NETLINK for device discovery,
+  # UMask and StateDirectoryMode).
+  systemctl daemon-reload >/dev/null 2>&1 || die "systemctl daemon-reload failed"
+  systemctl restart ferrous || die "systemctl restart ferrous failed"
 fi
 
 now=$("$bin_dir/ferrous" --version 2>/dev/null | awk 'NR==1 {print $NF}') || true
 if [ "$now" != "$latest" ]; then
-  echo "ferrous-update: warning: $bin_dir/ferrous reports v$now, expected v$latest" >&2
+  die "$bin_dir/ferrous reports v${now:-unknown}, expected v$latest"
+fi
+
+swapping=0
+if [ "$use_systemd" = 1 ]; then
+  echo "==> ferrous service restarted"
+else
+  echo "==> restart the ferrous process to run v$latest"
 fi
 
 echo

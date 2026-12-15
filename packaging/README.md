@@ -16,6 +16,11 @@ WireGuard `51820/udp`.
 curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
 ```
 
+Prefer downloading the versioned `install.sh` (or the release tarball) from
+[releases](https://github.com/bitsoven/ferrous/releases) and inspecting it before
+running it as root; piping the moving `main` branch to `sudo sh` is a convenience
+only. Releases publish SHA-256 checksums (`SHA256SUMS`) but are not signed yet.
+
 It detects `x86_64`, `aarch64`, `armv7` or `armv6`, downloads the matching release
 tarball, verifies it against `SHA256SUMS`, installs to `/usr/local/bin`,
 `/usr/share/ferrous/ui` and `/etc/ferrous`, creates the `ferrous` system user
@@ -24,13 +29,24 @@ and starts the unit. Options (`--version`, `--prefix`, `--no-service`,
 after `sh -s --`. The starter config is only written when none exists, and
 `api_listen` stays loopback until you change it.
 
+Permissions are tightened even when an existing config is kept: root installs
+leave the config `0640 root:ferrous` and the state dir `0700 ferrous:ferrous`
+(UI files stay readable by the service), while non-root installs use `0600` for
+the config and `0700` for the state dir. After starting the service, creating
+the first admin user requires a restart (`sudo systemctl restart ferrous`) when
+the already-running API was serving in open mode, so login is enforced.
+
 ## Updating
 
 `update.sh` is installed as `ferrous-update` next to the binary. It asks the
 GitHub API for the latest release, compares it with the installed binary's
-version, and only then downloads the matching tarball, verifies `SHA256SUMS`,
-replaces `ferrous` and the admin UI, refreshes itself, and restarts the systemd
-unit. The config and state databases are never touched.
+version, and only then downloads the matching tarball and verifies `SHA256SUMS`.
+It stages the new binary, admin UI, updater and unit on the same filesystem,
+swaps them in by rename, restarts the systemd unit, and checks that
+`ferrous --version` reports the target version. Any failure (staging/copy,
+`systemctl restart`, version mismatch) rolls back the binary, UI, updater and
+unit, reloads systemd, restarts the old service and exits non-zero. The config
+and state databases are never touched.
 
 ```sh
 ferrous-update --check          # report installed vs latest, change nothing (no sudo)
@@ -45,6 +61,10 @@ It can also run without a prior install (or on an old install that predates
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh
 ```
+
+Prefer downloading `update.sh` from the matching versioned release tag (or using
+the release tarball) over piping `main` to `sudo sh`; release checksums are
+SHA-256 only and not signed yet.
 
 `--prefix DIR` targets a user install; `--version` compares against a specific
 tag instead of `releases/latest`. Downgrades are refused: an installed version
@@ -71,12 +91,14 @@ sudo install -m 0755 ferrous /usr/local/bin/ferrous
 sudo useradd --system --no-create-home --home-dir /var/lib/ferrous --shell /usr/sbin/nologin ferrous
 sudo install -d -o root -g ferrous -m 0750 /etc/ferrous
 sudo install -d -o root -g root -m 0755 /usr/share/ferrous/ui
-# StateDirectory=ferrous also creates /var/lib/ferrous owned by ferrous at start;
-# create it now if you want to inspect it before first start:
-sudo install -d -o ferrous -g ferrous -m 0750 /var/lib/ferrous
+# StateDirectory=ferrous also creates /var/lib/ferrous (mode 0700) owned by
+# ferrous at start; create it now if you want to inspect it before first start:
+sudo install -d -o ferrous -g ferrous -m 0700 /var/lib/ferrous
 
-# 3. UI assets (index.html, request.html, assets/) served by the API
+# 3. UI assets (index.html, request.html, assets/) served by the API; keep
+#    them readable by the unprivileged service user
 sudo cp -r ui/dist/. /usr/share/ferrous/ui/
+sudo chmod -R a+rX /usr/share/ferrous/ui
 
 # 4. Config owned by root, readable by the service (it may hold api_token and
 #    the WireGuard private_key)
@@ -92,9 +114,15 @@ listen = ["0.0.0.0:53"]
 upstream = ["1.1.1.1:53", "9.9.9.9:53"]
 state_db = "/var/lib/ferrous/state.db"
 query_log = "/var/lib/ferrous/queries.db"
-api_listen = "127.0.0.1:5301"        # loopback needs no token; use 0.0.0.0:5301 + api_token for LAN admin
+api_listen = "127.0.0.1:5301"        # loopback; use SSH tunnel or HTTPS reverse proxy for remote access
+# api_cookie_secure = true           # set behind an HTTPS reverse proxy
 ui_dir = "/usr/share/ferrous/ui"     # the UI built in ui/dist, copied above
 ```
+
+Keep the admin UI on loopback or behind an HTTPS reverse proxy. A non-loopback
+`api_listen` requires a user account or `api_token`; plain LAN HTTP is opt-in
+only. When the UI is served over HTTPS, set `api_cookie_secure = true` so the
+session cookie is marked `Secure`.
 
 Then:
 
@@ -108,6 +136,14 @@ journalctl -u ferrous -f
 
 Notes:
 
+- After creating the first admin user while the service is running, run
+  `sudo systemctl restart ferrous` so the already-running API leaves open mode
+  and requires login.
+- The unit sets `UMask=0077`, `StateDirectoryMode=0700`, `ProtectClock=yes` and
+  `RestrictSUIDSGID=yes` in addition to the sandboxing below. State databases
+  live in `/var/lib/ferrous` (`0700 ferrous:ferrous`), the config stays
+  `0640 root:ferrous`, and UI files remain readable by the service. A non-root
+  install keeps its config `0600`.
 - `ProtectSystem=strict` makes everything read-only except `/var/lib/ferrous`
   (and the API/state dirs systemd itself allows). Keep `state_db` and
   `query_log` under `/var/lib/ferrous`, and do not point `ui_dir` or list files
@@ -146,7 +182,7 @@ therefore deliberately does **not** ignore `ui/dist` (Docker applies
 
 ```sh
 docker build -t ferrous:local .
-docker run --rm -p 53:5353/udp -p 53:5353/tcp -p 5301:5301/tcp -p 51820:51820/udp \
+docker run --rm -p 53:5353/udp -p 53:5353/tcp -p 127.0.0.1:5301:5301/tcp -p 51820:51820/udp \
   -v "$PWD/ferrous.toml:/etc/ferrous/ferrous.toml:ro" \
   -v ferrous-data:/data \
   --cap-drop ALL \
@@ -166,15 +202,24 @@ docker compose up -d
 docker compose logs -f ferrous
 ```
 
+`docker-compose.yml` publishes the admin UI on host loopback
+(`127.0.0.1:5301:5301`) by default. To expose it on the LAN, opt in by changing
+the mapping to `"5301:5301/tcp"` and put it behind an HTTPS reverse proxy with
+`api_cookie_secure = true` (or only on a trusted network with login/token
+enforcement). If the container was started before the first user existed it ran
+the API in open mode; restart it (`docker compose restart ferrous`) after
+creating the user so login is required.
+
 Example config paths inside the container (also in `docker-compose.yml`):
 
 ```toml
 listen = ["0.0.0.0:5353"]                    # host 53 -> container 5353
 state_db = "/data/state.db"
 query_log = "/data/queries.db"
-api_listen = "0.0.0.0:5301"                  # non-loopback bind requires api_token
+api_listen = "0.0.0.0:5301"                  # non-loopback bind requires a user account or api_token
 api_token = "replace-with-a-long-random-token"
 ui_dir = "/usr/share/ferrous/ui"
+# api_cookie_secure = true                   # behind an HTTPS reverse proxy
 ```
 
 Notes:
@@ -187,10 +232,13 @@ Notes:
   `NET_BIND_SERVICE`) and change the mapping to `53:53`.
 - The image builds for the host architecture of the Docker daemon (no
   multi-arch manifest is defined).
-- The `HEALTHCHECK` does `wget` against `http://127.0.0.1:5301/api/status`
-  (busybox `wget`, no curl). HTTP 401 counts as healthy because a non-loopback
-  `api_listen` requires `api_token`; a 401 still proves the API is serving.
-  If the API is disabled (port closed), it falls back to `ferrous --help`.
+- The `HEALTHCHECK` probes the public
+  `GET http://127.0.0.1:5301/api/auth/session` endpoint with busybox `wget`
+  (no curl); it returns 200 without auth in both open and login modes and any
+  non-zero wget result is unhealthy. There is no `--help` fallback, so the
+  container expects the API to be enabled (`state_db` + `api_listen` in the
+  mounted config). If the API is intentionally disabled the container reports
+  unhealthy; override `--health-cmd` or Compose `healthcheck.test` in that case.
 - Guardian quotas reset at local midnight. The image has no `tzdata`; mount
   `/etc/localtime:/etc/localtime:ro` from the host to use the host timezone.
 - WireGuard needs UDP 51820 open on the host firewall.
@@ -226,10 +274,15 @@ Output: `dist/ferrous-<version>-<target>.tar.gz` (contains `ferrous` at the
 archive root, the prebuilt admin UI in `ui/`, `ferrous.service` and
 `update.sh`) and `dist/SHA256SUMS`.
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`: a matrix job builds
-each target with `houseabsolute/actions-rust-cross@v1.0.8`, strips it,
-packages the tarball and checksum, and a release job attaches all four
-tarballs plus a combined `SHA256SUMS` to the GitHub release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`: a `verify` job rebuilds
+the UI with Node 22 and checks it matches the committed `ui/dist` (clean
+`git diff --exit-code -- ui/dist`), then runs `cargo fmt --check`, clippy and
+`cargo test` like CI. In parallel a matrix job builds each target with
+`houseabsolute/actions-rust-cross@v1.0.8` (pinned by commit SHA), strips it
+and packages the tarball and checksum. The release job requires both `build` and
+`verify`, so failing checks or a stale UI block publishing, and attaches all
+four tarballs plus a combined `SHA256SUMS` to the GitHub release. Checksums are
+SHA-256 only; releases are not signed yet.
 
 Verify a download with:
 
