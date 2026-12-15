@@ -898,7 +898,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferrous"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "ferrous-core",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "ferrous-blocklist"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "regex",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "ferrous-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "async-trait",

@@ -7,6 +7,7 @@ mod lists;
 mod query;
 mod server;
 mod session;
+mod update;
 mod wireguard;
 
 use std::{net::SocketAddr, sync::Arc};

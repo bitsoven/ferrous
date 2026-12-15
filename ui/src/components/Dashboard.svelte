@@ -16,6 +16,8 @@
 
   const meta = sectionById('dashboard');
 
+  let { update = null, updateChecking = false, updateError = '', oncheck = null } = $props();
+
   let status = $state(null);
   let recent = $state({ total: 0, entries: [] });
   let stats = $state({ days: [], topBlocked: [], topClients: [] });
@@ -125,6 +127,65 @@
         </div>
         <div class="stat-value">{fmtUptime(status.uptimeSecs)}</div>
         <div class="stat-sub">{status.version ? `Ferrous ${status.version}` : 'version unknown'}</div>
+      </div>
+    </div>
+
+    <div class="card update-card" class:is-available={update?.updateAvailable}>
+      <div class="update-copy" aria-live="polite">
+        <span
+          class="stat-icon"
+          class:ok={!updateError && update && !update.updateAvailable}
+          class:danger={Boolean(updateError)}
+        >
+          <Icon
+            name={updateError
+              ? 'alert'
+              : update?.updateAvailable
+                ? 'arrow-up'
+                : update
+                  ? 'check'
+                  : 'info'}
+            size={15}
+          />
+        </span>
+        <div class="update-text">
+          {#if updateError}
+            <strong>Could not check for updates</strong>
+            <span class="small muted">{updateError}</span>
+          {:else if update?.updateAvailable}
+            <strong>Update available — Ferrous {update.latestVersion}</strong>
+            <span class="small muted">
+              Running v{update.currentVersion}. Update on the host with
+              <code>sudo ferrous-update</code>.
+            </span>
+          {:else if update}
+            <strong>Ferrous is up to date</strong>
+            <span class="small muted">
+              Running v{update.currentVersion}; the latest GitHub release is v{update.latestVersion}.
+            </span>
+          {:else}
+            <strong>Version {status.version || 'unknown'}</strong>
+            <span class="small muted">Check GitHub for a newer Ferrous release.</span>
+          {/if}
+        </div>
+      </div>
+      <div class="update-actions">
+        {#if update?.updateAvailable && update.releaseUrl}
+          <a class="btn btn-sm" href={update.releaseUrl} target="_blank" rel="noopener noreferrer">
+            Release notes
+          </a>
+        {/if}
+        {#if oncheck}
+          <button
+            type="button"
+            class="btn btn-sm"
+            onclick={() => oncheck(true)}
+            disabled={updateChecking}
+          >
+            <Icon name="refresh" size={14} class={updateChecking ? 'spin' : ''} />
+            {updateChecking ? 'Checking…' : 'Check for updates'}
+          </button>
+        {/if}
       </div>
     </div>
 

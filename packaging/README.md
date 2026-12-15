@@ -50,6 +50,13 @@ curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | s
 tag instead of `releases/latest`. Downgrades are refused: an installed version
 newer than the target just reports "nothing to do".
 
+The admin UI uses the same check through `GET /api/update`: it asks GitHub
+when the page loads, shows an "Update available" banner in the sidebar and an
+update card on the Dashboard whenever the latest release is newer, and the
+card's **Check for updates** button re-runs the check on demand. The API
+returns `currentVersion`, `latestVersion`, `updateAvailable` and `releaseUrl`,
+or `503` when GitHub cannot be reached.
+
 ## systemd (normal install)
 
 The unit is `packaging/ferrous.service`. It runs as the unprivileged `ferrous`

@@ -57,6 +57,7 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/status", get(handlers::get_status))
+        .route("/api/update", get(handlers::get_update))
         .route(
             "/api/lists",
             get(handlers::get_lists).post(handlers::add_list),

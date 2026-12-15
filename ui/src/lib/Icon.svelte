@@ -19,6 +19,7 @@
       '<rect x="3.5" y="12" width="4.2" height="8.5" rx="1.4"/><rect x="9.9" y="5.5" width="4.2" height="15" rx="1.4"/><rect x="16.3" y="9" width="4.2" height="11.5" rx="1.4"/>',
     refresh:
       '<path d="M20 11.5a8 8 0 00-14.2-4.6L4 8.8"/><path d="M4 4.2v4.6h4.6"/><path d="M4 12.5a8 8 0 0014.2 4.6L20 15.2"/><path d="M20 19.8v-4.6h-4.6"/>',
+    'arrow-up': '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
     menu: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>',
     x: '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
     lock:

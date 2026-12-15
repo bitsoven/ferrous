@@ -12,7 +12,7 @@ use crate::{
     ApiError,
     dto::{
         ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList, QueryLogPage,
-        QueryLogQuery, StatsQuery, StatsView, StatusView,
+        QueryLogQuery, StatsQuery, StatsView, StatusView, UpdateView,
     },
     server::AppState,
 };
@@ -32,6 +32,12 @@ pub(crate) async fn get_status(
     State(state): State<AppState>,
 ) -> Result<Json<StatusView>, ApiError> {
     Ok(Json(state.backend.status().await?))
+}
+
+pub(crate) async fn get_update(
+    State(state): State<AppState>,
+) -> Result<Json<UpdateView>, ApiError> {
+    Ok(Json(state.backend.check_update().await?))
 }
 
 pub(crate) async fn get_lists(

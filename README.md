@@ -244,6 +244,9 @@ warnings instead of being dropped silently.
 
   On an install that predates `ferrous-update`, run the updater directly:
   `curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/update.sh | sudo sh`.
+  The UI checks GitHub on load too: a newer release shows an "Update available"
+  banner in the sidebar, and the Dashboard card's **Check for updates** button
+  re-checks on demand.
 - **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
   and data, and note that port 53 may be taken by `systemd-resolved`.
 - **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,

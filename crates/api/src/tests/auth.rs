@@ -85,6 +85,7 @@ async fn every_api_route_requires_token() {
     let app = protected_app(Some("s3cret"));
     let cases = [
         (Method::GET, "/api/status", None),
+        (Method::GET, "/api/update", None),
         (Method::GET, "/api/lists", None),
         (
             Method::POST,

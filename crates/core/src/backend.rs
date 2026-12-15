@@ -8,7 +8,7 @@ use std::time::Instant;
 use async_trait::async_trait;
 use ferrous_api::{
     ApiError, Backend, ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList,
-    QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView,
+    QueryEntry, QueryLogPage, QueryLogQuery, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
 use crate::cache::Cache;
@@ -24,6 +24,7 @@ use views::{api, client_view, count_item, day_stat, list_view};
 
 mod auth;
 mod guardian;
+mod update;
 mod views;
 mod wireguard;
 
@@ -101,6 +102,10 @@ impl Backend for ApiBackend {
             list_count: self.store.lists().map_err(api)?.len(),
             client_count: self.store.count_clients().map_err(api)?,
         })
+    }
+
+    async fn check_update(&self) -> Result<UpdateView, ApiError> {
+        self.check_update_api().await
     }
 
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {

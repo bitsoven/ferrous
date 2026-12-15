@@ -4,14 +4,15 @@ use crate::{
     ApiError, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
     NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch,
     QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView,
-    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
-    WireguardView,
+    UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
+    WireguardSettingsUpdate, WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     async fn status(&self) -> Result<StatusView, ApiError>;
+    async fn check_update(&self) -> Result<UpdateView, ApiError>;
     async fn lists(&self) -> Result<Vec<ListView>, ApiError>;
     async fn add_list(&self, new: NewList) -> Result<ListView, ApiError>;
     async fn patch_list(&self, id: i64, patch: ListPatch) -> Result<ListView, ApiError>;

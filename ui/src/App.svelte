@@ -25,6 +25,23 @@
   let navOpen = $state(false);
   let toggleEl = $state(null);
   let closeEl = $state(null);
+  let update = $state(null);
+  let updateChecking = $state(false);
+  let updateError = $state('');
+
+  async function checkForUpdate(manual = false) {
+    if (updateChecking) return;
+    updateChecking = true;
+    if (manual) updateError = '';
+    try {
+      update = await api.checkUpdate();
+      updateError = '';
+    } catch (e) {
+      if (manual) updateError = e.message || 'Could not check for updates.';
+    } finally {
+      updateChecking = false;
+    }
+  }
 
   let active = $derived(sectionById(tab));
   let initial = $derived((user?.username || '?').trim().charAt(0).toUpperCase() || '?');
@@ -48,6 +65,7 @@
         user = s?.user ?? null;
         phase = 'ready';
         epoch += 1;
+        checkForUpdate();
       }
     } catch (e) {
       sessionError = e.message;
@@ -72,6 +90,7 @@
     expired = false;
     phase = 'ready';
     epoch += 1;
+    checkForUpdate();
   }
 
   async function logout() {
@@ -172,6 +191,22 @@
       </nav>
 
       <div class="sidebar-foot">
+        {#if update?.updateAvailable}
+          <a
+            class="update-banner"
+            href={update.releaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open release notes"
+          >
+            <span class="update-banner-icon"><Icon name="arrow-up" size={15} /></span>
+            <span class="update-banner-text">
+              <strong>Update available</strong>
+              <span>v{update.currentVersion} → v{update.latestVersion}</span>
+              <span class="update-banner-hint">Run sudo ferrous-update</span>
+            </span>
+          </a>
+        {/if}
         {#if user}
           <div class="account-card">
             <span class="avatar" aria-hidden="true">{initial}</span>
@@ -204,7 +239,12 @@
       <main class="page">
         {#key `${tab}:${epoch}`}
           {#if tab === 'dashboard'}
-            <Dashboard />
+            <Dashboard
+              {update}
+              {updateChecking}
+              {updateError}
+              oncheck={checkForUpdate}
+            />
           {:else if tab === 'lists'}
             <Lists />
           {:else if tab === 'clients'}

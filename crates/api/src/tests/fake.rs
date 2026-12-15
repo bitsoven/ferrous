@@ -14,8 +14,8 @@ use crate::{
     ApiError, Backend, ClientPatch, ClientView, GuardianPatch, GuardianView, ListPatch, ListView,
     NewClient, NewList, NewQuota, NewTimeRequest, NewWireguardPeer, QueryLogPage, QueryLogQuery,
     QuotaPatch, QuotaView, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView,
-    WireguardSettingsUpdate, WireguardView,
+    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
+    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 #[derive(Clone)]
@@ -36,6 +36,8 @@ pub(crate) struct FakeState {
     pub(crate) last_time_request_query: Option<TimeRequestQuery>,
     pub(crate) last_wireguard_update: Option<WireguardSettingsUpdate>,
     pub(crate) wireguard_settings_error: Option<ApiError>,
+    pub(crate) update: UpdateView,
+    pub(crate) update_error: Option<ApiError>,
 }
 
 pub(crate) struct FakeBackend {
@@ -70,6 +72,13 @@ impl FakeBackend {
                 last_time_request_query: None,
                 last_wireguard_update: None,
                 wireguard_settings_error: None,
+                update: UpdateView {
+                    current_version: "0.0.0-test".into(),
+                    latest_version: "0.2.0".into(),
+                    update_available: true,
+                    release_url: "https://example.test/releases/tag/v0.2.0".into(),
+                },
+                update_error: None,
             }),
         })
     }
@@ -81,6 +90,12 @@ impl FakeBackend {
     }
     pub(crate) fn set_wireguard_settings_error(&self, error: Option<ApiError>) {
         self.lock().wireguard_settings_error = error;
+    }
+    pub(crate) fn set_update(&self, update: UpdateView) {
+        self.lock().update = update;
+    }
+    pub(crate) fn set_update_error(&self, error: Option<ApiError>) {
+        self.lock().update_error = error;
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
@@ -163,6 +178,13 @@ impl Backend for FakeBackend {
             list_count: 1,
             client_count: 1,
         })
+    }
+    async fn check_update(&self) -> Result<UpdateView, ApiError> {
+        let state = self.lock();
+        if let Some(error) = &state.update_error {
+            return Err(error.clone());
+        }
+        Ok(state.update.clone())
     }
     async fn lists(&self) -> Result<Vec<ListView>, ApiError> {
         Ok(self.lock().lists.clone())

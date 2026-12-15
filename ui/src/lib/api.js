@@ -255,6 +255,16 @@ export const api = {
     };
   },
 
+  async checkUpdate() {
+    const d = (await request('/update')) || {};
+    return {
+      currentVersion: d.currentVersion ?? d.current_version ?? '',
+      latestVersion: d.latestVersion ?? d.latest_version ?? '',
+      updateAvailable: Boolean(d.updateAvailable ?? d.update_available),
+      releaseUrl: d.releaseUrl ?? d.release_url ?? '',
+    };
+  },
+
   async lists() {
     const d = await request('/lists');
     return asArray(d, 'lists').map(normalizeList);
