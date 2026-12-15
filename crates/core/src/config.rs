@@ -107,6 +107,10 @@ pub struct Config {
     #[serde(default)]
     pub api_token: Option<String>,
 
+    /// Mark admin session cookies `Secure` (enable when serving the UI over HTTPS).
+    #[serde(default)]
+    pub api_cookie_secure: bool,
+
     /// Directory containing the built UI (`index.html` + assets) to serve at `/`.
     #[serde(default)]
     pub ui_dir: Option<PathBuf>,
@@ -199,6 +203,7 @@ impl Default for Config {
             state_db: None,
             api_listen: None,
             api_token: None,
+            api_cookie_secure: false,
             ui_dir: None,
             dhcp_lease_files: Vec::new(),
             alert_webhook: None,

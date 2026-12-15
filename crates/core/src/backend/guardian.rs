@@ -128,7 +128,7 @@ impl ApiBackend {
         };
         Ok(self
             .store
-            .time_requests(status)
+            .time_requests_limited(status, query.limit)
             .map_err(api)?
             .iter()
             .map(time_request_view)

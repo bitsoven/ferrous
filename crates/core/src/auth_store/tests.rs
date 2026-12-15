@@ -167,6 +167,20 @@ fn delete_session_and_delete_user_sessions() {
         Some(bob.clone())
     );
     store
+        .create_session(alice.id, "tok-a3", 10_000)
+        .expect("session");
+    store
+        .create_session(alice.id, "tok-a4", 10_000)
+        .expect("session");
+    store
+        .delete_user_sessions_except(alice.id, "tok-a3")
+        .expect("keep one");
+    assert_eq!(
+        store.session_user("tok-a3", 0).expect("lookup"),
+        Some(alice.clone())
+    );
+    assert!(store.session_user("tok-a4", 0).expect("lookup").is_none());
+    store
         .delete_user_sessions(alice.id)
         .expect("no sessions left is fine");
     assert!(matches!(

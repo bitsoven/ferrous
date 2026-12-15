@@ -1,3 +1,5 @@
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use axum::{
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
@@ -29,7 +31,18 @@ pub(crate) async fn require_auth(
     mut request: Request,
     next: Next,
 ) -> Response {
-    if !state.require_login {
+    let require_login = match state.auth_required().await {
+        Ok(required) => required,
+        Err(err) => return err.into_response(),
+    };
+    if !require_login {
+        if !loopback_host(request.headers()) {
+            tracing::warn!(
+                path = %request.uri().path(),
+                "rejected non-loopback Host on open admin API"
+            );
+            return error_response(StatusCode::FORBIDDEN, "loopback Host required");
+        }
         return next.run(request).await;
     }
     if let Some(expected) = state.token.as_deref()
@@ -40,7 +53,7 @@ pub(crate) async fn require_auth(
     if let Some(token) = session_token(request.headers()) {
         match state.backend.session_user(token).await {
             Ok(Some(user)) => {
-                if cross_origin_rejected(&request) {
+                if cross_origin_rejected(request.method(), request.headers()) {
                     tracing::warn!(path = %request.uri().path(), "rejected cross-origin request");
                     return error_response(StatusCode::FORBIDDEN, "cross-origin request rejected");
                 }
@@ -69,23 +82,78 @@ fn bearer_matches(header: Option<&HeaderValue>, expected: &str) -> bool {
     scheme.eq_ignore_ascii_case("bearer") && presented == expected
 }
 
-/// Cookie-authenticated state-changing requests must come from the same authority.
-fn cross_origin_rejected(request: &Request) -> bool {
-    if matches!(
-        *request.method(),
-        Method::GET | Method::HEAD | Method::OPTIONS
-    ) {
+/// Open mode is loopback-only: a rebinding DNS name reaches 127.0.0.1 with a
+/// foreign `Host`, so only loopback authorities are accepted.
+fn loopback_host(headers: &HeaderMap) -> bool {
+    let Some(value) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    is_loopback_authority(value)
+}
+
+pub(crate) fn is_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty() || authority.bytes().any(|b| b.is_ascii_whitespace()) {
         return false;
     }
-    let Some(origin) = request
-        .headers()
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((inside, suffix)) = rest.split_once(']') else {
+            return false;
+        };
+        let Ok(address) = inside.parse::<Ipv6Addr>() else {
+            return false;
+        };
+        if !address.is_loopback() {
+            return false;
+        }
+        return suffix.is_empty() || valid_port_suffix(suffix);
+    }
+    let (name, suffix) = match authority.split_once(':') {
+        Some((name, port)) => {
+            if name.contains(':') || port.contains(':') {
+                return false;
+            }
+            (name, Some(port))
+        }
+        None => (authority, None),
+    };
+    if let Some(port) = suffix
+        && !valid_port(port)
+    {
+        return false;
+    }
+    if name.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    name.parse::<Ipv4Addr>()
+        .is_ok_and(|address| address.octets()[0] == 127)
+}
+
+fn valid_port_suffix(suffix: &str) -> bool {
+    suffix.strip_prefix(':').is_some_and(valid_port)
+}
+
+fn valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.len() <= 5
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok()
+}
+
+/// Cookie-authenticated state-changing requests must come from the same authority.
+pub(crate) fn cross_origin_rejected(method: &Method, headers: &HeaderMap) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return false;
+    }
+    let Some(origin) = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
     else {
         return false;
     };
-    let Some(host) = request
-        .headers()
+    let Some(host) = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
     else {
@@ -94,4 +162,46 @@ fn cross_origin_rejected(request: &Request) -> bool {
     let (_, rest) = origin.split_once("://").unwrap_or(("", origin));
     let authority = rest.split('/').next().unwrap_or("");
     !authority.eq_ignore_ascii_case(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_authority;
+
+    #[test]
+    fn loopback_authority_accepts_only_loopback_hosts() {
+        for good in [
+            "localhost",
+            "localhost:5301",
+            "LOCALHOST:80",
+            "127.0.0.1",
+            "127.0.0.1:5301",
+            "127.8.9.10",
+            "[::1]",
+            "[::1]:5301",
+            "[0:0:0:0:0:0:0:1]",
+        ] {
+            assert!(is_loopback_authority(good), "expected loopback: {good}");
+        }
+        for bad in [
+            "",
+            "evil.example",
+            "localhost.evil.example",
+            "evil.example:5301",
+            "127.0.0.1.evil.example",
+            "128.0.0.1",
+            "10.0.0.1",
+            "[::2]",
+            "::1",
+            "localhost:",
+            "localhost:abc",
+            "localhost:70000",
+            "127.0.0.1:80:90",
+            "[::1",
+            "local host",
+            "localhost:5301/",
+        ] {
+            assert!(!is_loopback_authority(bad), "expected reject: {bad}");
+        }
+    }
 }

@@ -1,8 +1,9 @@
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::ConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ fn build_app(require_login: bool, token: Option<&str>) -> (Arc<FakeBackend>, Rou
         ApiConfig {
             token: token.map(str::to_owned),
             require_login,
+            cookie_secure: false,
             ui_dir: None,
         },
     );
@@ -36,6 +38,12 @@ fn request(
     headers: &[(&str, &str)],
 ) -> Request<Body> {
     let mut builder = Request::builder().method(method).uri(uri);
+    if !headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("host"))
+    {
+        builder = builder.header(header::HOST, "localhost");
+    }
     for (name, value) in headers {
         builder = builder.header(*name, *value);
     }
@@ -251,6 +259,10 @@ async fn change_password_requires_session_and_validates() {
         backend.snapshot().password_changes,
         vec![(USER_ID, "secret".to_owned(), "newsecret1".to_owned())]
     );
+    assert_eq!(
+        backend.snapshot().last_password_change_token.as_deref(),
+        Some("tok-123")
+    );
 
     let short = json!({ "currentPassword": "newsecret1", "newPassword": "short" });
     let (status, _) = send(
@@ -357,4 +369,271 @@ async fn csrf_checks_cookie_requests_but_exempts_bearer() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+fn with_peer(mut request: Request<Body>, peer: &str) -> Request<Body> {
+    let addr: SocketAddr = peer.parse().expect("socket addr");
+    request.extensions_mut().insert(ConnectInfo(addr));
+    request
+}
+
+#[tokio::test]
+async fn open_mode_rejects_non_loopback_host_and_accepts_loopback() {
+    let (_backend, app) = build_app(false, None);
+    for host in [
+        "evil.example",
+        "localhost.evil.example",
+        "128.0.0.1:5301",
+        "localhost:bad",
+    ] {
+        let (status, body) = send(
+            &app,
+            request(Method::GET, "/api/status", None, &[("host", host)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{host}");
+        assert_eq!(body, json!({ "error": "loopback Host required" }), "{host}");
+    }
+    for host in [
+        "localhost",
+        "localhost:5301",
+        "127.0.0.1",
+        "127.0.0.1:5301",
+        "[::1]:5301",
+    ] {
+        let (status, _) = send(
+            &app,
+            request(Method::GET, "/api/status", None, &[("host", host)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+    }
+    let missing = Request::builder()
+        .method(Method::GET)
+        .uri("/api/status")
+        .body(Body::empty())
+        .expect("request builds");
+    let (status, body) = send(&app, missing).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({ "error": "loopback Host required" }));
+}
+
+#[tokio::test]
+async fn open_mode_turns_on_auth_once_backend_reports_a_user() {
+    let (backend, app) = build_app(false, None);
+    let (status, _) = send(&app, request(Method::GET, "/api/status", None, &[])).await;
+    assert_eq!(status, StatusCode::OK);
+
+    backend.set_has_users(true);
+    let (status, body) = send(&app, request(Method::GET, "/api/status", None, &[])).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body, json!({ "error": "unauthorized" }));
+    let (status, body) = send(&app, request(Method::GET, "/api/auth/session", None, &[])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "authenticated": false, "authRequired": true, "user": null })
+    );
+}
+
+#[tokio::test]
+async fn login_rejects_overlong_credentials() {
+    let (_backend, app) = build_app(true, None);
+    let long_username = "a".repeat(65);
+    let (status, body) = send(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "username": long_username, "password": "secret" })),
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("invalid: "))
+    );
+
+    let long_password = "p".repeat(129);
+    let (status, body) = send(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "username": "admin", "password": long_password })),
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.starts_with("invalid: "))
+    );
+
+    let max_password = "p".repeat(128);
+    let (status, _) = send(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "username": "admin", "password": max_password })),
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn login_throttles_repeated_failures_with_retry_after() {
+    let (_backend, app) = build_app(true, None);
+    let peer = "10.0.0.9:1234";
+    for attempt in 0..5 {
+        let (status, body) = send(
+            &app,
+            with_peer(
+                request(
+                    Method::POST,
+                    "/api/auth/login",
+                    Some(json!({ "username": "admin", "password": "wrong" })),
+                    &[],
+                ),
+                peer,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
+        assert_eq!(body, json!({ "error": "unauthorized" }));
+    }
+    let response = raw(
+        &app,
+        with_peer(
+            request(
+                Method::POST,
+                "/api/auth/login",
+                Some(json!({ "username": "admin", "password": "secret" })),
+                &[],
+            ),
+            peer,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .expect("retry-after header");
+    assert!(retry_after.parse::<u64>().expect("seconds") > 0);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body collects");
+    let body: Value = serde_json::from_slice(&bytes).expect("json body");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("too many requests"))
+    );
+
+    // Another client IP has its own bucket.
+    let (status, _) = send(
+        &app,
+        with_peer(
+            request(
+                Method::POST,
+                "/api/auth/login",
+                Some(json!({ "username": "admin", "password": "secret" })),
+                &[],
+            ),
+            "10.0.0.10:1234",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn secure_cookie_config_marks_session_and_cleared_cookies() {
+    let backend = FakeBackend::new();
+    let app = router(
+        backend,
+        ApiConfig {
+            token: None,
+            require_login: true,
+            cookie_secure: true,
+            ui_dir: None,
+        },
+    );
+    let (status, cookie) = set_cookie(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "username": "admin", "password": "secret" })),
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cookie.contains("Secure"), "{cookie:?}");
+    let (status, cleared) = set_cookie(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/logout",
+            None,
+            &[("cookie", COOKIE)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cleared.contains("Secure"), "{cleared:?}");
+}
+
+#[tokio::test]
+async fn logout_and_login_reject_cross_origin_requests() {
+    let (backend, app) = build_app(true, None);
+    let evil = [
+        ("cookie", COOKIE),
+        ("host", "127.0.0.1:5301"),
+        ("origin", "https://evil.example"),
+    ];
+    let (status, body) = send(&app, request(Method::POST, "/api/auth/logout", None, &evil)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({ "error": "cross-origin request rejected" }));
+    assert!(backend.snapshot().logout_calls.is_empty());
+
+    let same_origin = [
+        ("cookie", COOKIE),
+        ("host", "127.0.0.1:5301"),
+        ("origin", "http://127.0.0.1:5301"),
+    ];
+    let (status, _) = send(
+        &app,
+        request(Method::POST, "/api/auth/logout", None, &same_origin),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(backend.snapshot().logout_calls.len(), 1);
+
+    let (status, body) = send(
+        &app,
+        request(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "username": "admin", "password": "secret" })),
+            &[
+                ("host", "127.0.0.1:5301"),
+                ("origin", "https://evil.example"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({ "error": "cross-origin request rejected" }));
 }

@@ -130,10 +130,12 @@ pub(super) fn time_requests(
     let mut state = backend.lock();
     state.last_time_request_query = Some(query.clone());
     let wanted = query.status.as_deref().unwrap_or("pending");
+    let limit = query.limit.unwrap_or(usize::MAX);
     Ok(state
         .time_requests
         .iter()
         .filter(|request| wanted == "all" || request.status == wanted)
+        .take(limit)
         .cloned()
         .collect())
 }
@@ -149,6 +151,12 @@ pub(super) fn decide_time_request(
         .iter_mut()
         .find(|request| request.id == id)
         .ok_or(ApiError::NotFound)?;
+    if request.status != "pending" {
+        return Err(ApiError::Conflict(format!(
+            "request {id} was already {}",
+            request.status
+        )));
+    }
     request.status = if approve { "approved" } else { "denied" }.into();
     request.decided_unix = Some(1_700_100_000);
     Ok(request.clone())
@@ -167,6 +175,16 @@ pub(super) fn create_time_request(
         .find(|client| client.ip == client_ip)
         .map(|client| (client.id, client.name.clone()))
         .unwrap_or((0, "unknown".into()));
+    if state.time_requests.iter().any(|request| {
+        request.status == "pending"
+            && request.client_id == client_id
+            && request.category == new.category
+    }) {
+        return Err(ApiError::Conflict(format!(
+            "a pending time request for category `{}` already exists",
+            new.category
+        )));
+    }
     let view = TimeRequestView {
         id,
         client_id,

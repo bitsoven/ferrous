@@ -315,6 +315,15 @@ fn accepts_public_api_with_token_and_rejects_empty_token() {
 }
 
 #[test]
+fn api_cookie_secure_defaults_false_and_parses_true() {
+    let config = parse(BASICS).expect("valid config");
+    assert!(!config.api_cookie_secure);
+    let config =
+        parse(&format!("{BASICS}\napi_cookie_secure = true")).expect("valid secure cookie config");
+    assert!(config.api_cookie_secure);
+}
+
+#[test]
 fn rejects_ui_dir_without_api() {
     let dir = std::env::temp_dir().join(format!("ferrous-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");

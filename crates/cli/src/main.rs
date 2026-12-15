@@ -242,6 +242,7 @@ fn run_users(command: UsersCommand) -> Result<()> {
             };
             let hash = hash_password(&password).map_err(Error::Config)?;
             store.set_user_password(user.id, &hash)?;
+            store.delete_user_sessions(user.id)?;
             println!("password updated for `{}`", user.username);
         }
         UsersCommand::List { state_db } => {

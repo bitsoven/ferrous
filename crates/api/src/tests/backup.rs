@@ -379,6 +379,7 @@ async fn restore_rejects_malformed_json() {
         let request = Request::builder()
             .method(Method::POST)
             .uri("/api/backup/restore")
+            .header(header::HOST, "localhost")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(raw_body))
             .expect("request");
@@ -391,6 +392,7 @@ async fn restore_rejects_malformed_json() {
     let request = Request::builder()
         .method(Method::POST)
         .uri("/api/backup/restore")
+        .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "text/plain")
         .body(Body::from("hello"))
         .expect("request");

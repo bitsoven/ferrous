@@ -221,6 +221,10 @@ impl Backend for ApiBackend {
         self.create_time_request_api(client_ip, new).await
     }
 
+    async fn auth_required(&self) -> Result<bool, ApiError> {
+        self.auth_required_api()
+    }
+
     async fn login(
         &self,
         username: String,
@@ -242,8 +246,10 @@ impl Backend for ApiBackend {
         user_id: i64,
         current: String,
         new: String,
+        keep_session_token: Option<String>,
     ) -> Result<(), ApiError> {
-        self.change_password_api(user_id, current, new).await
+        self.change_password_api(user_id, current, new, keep_session_token)
+            .await
     }
 
     async fn wireguard(&self) -> Result<ferrous_api::WireguardView, ApiError> {

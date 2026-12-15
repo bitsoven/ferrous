@@ -506,8 +506,8 @@ export const api = {
     return request(`/wireguard/peers/${idOf(id)}`, { method: 'DELETE' });
   },
 
-  async timeRequests(status = 'pending') {
-    const d = await request(`/time-requests${query({ status })}`);
+  async timeRequests(status = 'pending', limit) {
+    const d = await request(`/time-requests${query({ status, limit })}`);
     return asArray(d, 'requests').map(normalizeTimeRequest);
   },
 

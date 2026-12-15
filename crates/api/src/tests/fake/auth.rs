@@ -63,6 +63,7 @@ pub(super) fn change_password(
     user_id: i64,
     current: String,
     new: String,
+    keep_session_token: Option<String>,
 ) -> Result<(), ApiError> {
     let mut state = backend.lock();
     state
@@ -72,5 +73,9 @@ pub(super) fn change_password(
         return Err(ApiError::Unauthorized);
     }
     state.password = new;
+    state.last_password_change_token = keep_session_token.clone();
+    if keep_session_token.as_deref() != Some(SESSION_TOKEN) {
+        state.session_active = false;
+    }
     Ok(())
 }

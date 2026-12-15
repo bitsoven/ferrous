@@ -237,6 +237,15 @@ async fn quota_blocks_after_usage_then_grants_and_logs_the_reason() {
     assert_eq!(request["clientIp"], "127.0.0.1");
     let request_id = request["id"].as_i64().expect("request id");
 
+    // A second pending request for the same client/category conflicts.
+    let duplicate = http
+        .post(format!("{base}/api/time-requests"))
+        .json(&json!({"category": "social", "minutes": 15}))
+        .send()
+        .await
+        .expect("duplicate time request");
+    assert_eq!(duplicate.status(), 409);
+
     let pending = json_of(
         http.get(format!("{base}/api/time-requests?status=pending"))
             .send()

@@ -1,14 +1,23 @@
 use std::{future::Future, io, net::SocketAddr, path::PathBuf, sync::Arc};
 
 use axum::{
-    Router, middleware,
+    Router,
+    extract::Request,
+    http::{HeaderValue, header},
+    middleware::{self, Next},
+    response::Response,
     routing::{get, patch, post, put},
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{
-    Backend, auth::require_auth, backup, dhcp, dns, encryption, guardian, handlers, rules, safety,
-    session, wireguard,
+    ApiError, Backend,
+    auth::require_auth,
+    backup, dhcp, dns, encryption, guardian,
+    guardian::TimeRequestLimiter,
+    handlers, rules, safety,
+    session::{self, LoginThrottle},
+    wireguard,
 };
 
 /// HTTP API configuration.
@@ -19,6 +28,8 @@ pub struct ApiConfig {
     pub token: Option<String>,
     /// When true, `/api/*` requires a session cookie or bearer token.
     pub require_login: bool,
+    /// Marks the session cookie `Secure` (set when the API is reached over HTTPS).
+    pub cookie_secure: bool,
     /// When set, static UI files are served from this directory at `/`.
     pub ui_dir: Option<PathBuf>,
 }
@@ -28,6 +39,19 @@ pub(crate) struct AppState {
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) token: Option<String>,
     pub(crate) require_login: bool,
+    pub(crate) cookie_secure: bool,
+    pub(crate) login_throttle: Arc<LoginThrottle>,
+    pub(crate) time_requests: Arc<TimeRequestLimiter>,
+}
+
+impl AppState {
+    /// Login is required when configured so, or as soon as the state DB has a user.
+    pub(crate) async fn auth_required(&self) -> Result<bool, ApiError> {
+        if self.require_login {
+            return Ok(true);
+        }
+        self.backend.auth_required().await
+    }
 }
 
 /// Builds the API router, optionally adding auth and the static UI fallback.
@@ -36,6 +60,9 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
         backend,
         token: config.token,
         require_login: config.require_login,
+        cookie_secure: config.cookie_secure,
+        login_throttle: Arc::new(LoginThrottle::default()),
+        time_requests: Arc::new(TimeRequestLimiter::default()),
     };
     let protected = api_routes()
         .layer(middleware::from_fn_with_state(state.clone(), require_auth))
@@ -54,7 +81,30 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
         }
         None => api,
     };
-    app.layer(TraceLayer::new_for_http())
+    app.layer(middleware::from_fn(security_headers))
+        .layer(TraceLayer::new_for_http())
+}
+
+/// Applies baseline browser hardening headers to API and static UI responses.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        ),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    response
 }
 
 fn api_routes() -> Router<AppState> {
