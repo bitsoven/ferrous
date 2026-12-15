@@ -81,13 +81,16 @@ truncation.
 - axum REST API (`crates/api`): status, list CRUD + refresh, client CRUD with
   per-client list assignment, query-log pages, stats. Bearer-token auth
   (mandatory when bound off loopback), JSON errors, exact-path UI serving.
-- Svelte 5 SPA (`ui/`): dashboard, lists, clients, devices, blocked services,
-  filters (presets, custom rules, allowlist, blocking mode), DNS settings
-  (upstreams, cache, access, rewrites, Safe Search), DHCP, WireGuard, Guardian,
-  query log, stats; served from `ui/dist` by the API at `/`. Dashboard shows top
-  queried/blocked domains and top clients; query log has search, retention and
-  client anonymization settings; household and per-client pauses support quick
-  or custom timers (15m–4h or 1–10080 minutes) with automatic expiry.
+- Svelte 5 SPA (`ui/`) served from `ui/dist` by the API at `/`, organised into
+  grouped hubs: **Monitor** (Dashboard with Overview/Statistics tabs, Query
+  log), **Manage** (Clients & devices, Filtering with Blocklists /
+  Presets & rules / Blocked services, Network with DNS settings / Encryption /
+  DHCP, Guardian, WireGuard), and **System** (Backup & restore). Dashboard shows
+  top queried/blocked domains and top clients; query log has search, quick
+  Block/Allow rule actions, retention and client anonymization settings;
+  Filtering has Parental control / Safe Browsing / Safe Search shortcuts;
+  household and per-client pauses support quick or custom timers (15m–4h or
+  1–10080 minutes) with automatic expiry.
 - persistent SQLite state for lists and clients; config list settings seed an
   empty database, after which the API is authoritative. Per-client assignment is
   enforced at query time and changes apply immediately.
