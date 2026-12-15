@@ -12,6 +12,7 @@ use tracing::info;
 use crate::cache::Cache;
 use crate::config::Config;
 use crate::dhcp::DhcpManager;
+use crate::dns_settings::SharedDns;
 use crate::error::{Error, Result};
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -182,6 +183,7 @@ pub(crate) fn start_api(
     guardian: Arc<Guardian>,
     wireguard: Arc<WireguardManager>,
     dhcp: Arc<DhcpManager>,
+    dns: SharedDns,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -225,6 +227,7 @@ pub(crate) fn start_api(
             wireguard,
             dhcp,
             devices,
+            dns,
         },
     )?);
     let api_config = ferrous_api::ApiConfig {

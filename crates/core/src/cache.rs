@@ -54,6 +54,8 @@ struct Entry {
 pub struct Cache {
     entries: Option<LruCache<Key, Entry>>,
     capacity: usize,
+    min_ttl: u32,
+    max_ttl: u32,
     stats: Stats,
 }
 
@@ -62,7 +64,43 @@ impl Cache {
         Self {
             entries: NonZeroUsize::new(capacity).map(LruCache::new),
             capacity,
+            min_ttl: 0,
+            max_ttl: 0,
             stats: Stats::default(),
+        }
+    }
+
+    /// Builds a cache already configured with the persisted settings.
+    pub(crate) fn with_policy(enabled: bool, capacity: usize, min_ttl: u32, max_ttl: u32) -> Self {
+        let mut cache = Self::new(0);
+        cache.apply(enabled, capacity, min_ttl, max_ttl);
+        cache
+    }
+
+    /// Applies live changes: `enabled = false` or capacity 0 empties and
+    /// disables the cache; a new capacity resizes while keeping entries (LRU
+    /// entries beyond the new capacity are evicted); TTL bounds apply on the
+    /// next insert.
+    pub(crate) fn apply(&mut self, enabled: bool, capacity: usize, min_ttl: u32, max_ttl: u32) {
+        self.min_ttl = min_ttl;
+        self.max_ttl = max_ttl;
+        let effective = if enabled { capacity } else { 0 };
+        self.capacity = effective;
+        if effective == 0 {
+            self.entries = None;
+            return;
+        }
+        let Some(capacity) = NonZeroUsize::new(effective) else {
+            self.entries = None;
+            return;
+        };
+        match &mut self.entries {
+            Some(entries) => {
+                let before = entries.len();
+                entries.resize(capacity);
+                self.stats.evictions += before.saturating_sub(entries.len()) as u64;
+            }
+            None => self.entries = Some(LruCache::new(capacity)),
         }
     }
 
@@ -112,18 +150,33 @@ impl Cache {
     /// Stores a copy. Returns true if stored. Never stores: truncated responses,
     /// non-Response messages, rcodes other than NoError/NXDomain, responses with
     /// no records in any section, or any response whose minimum record TTL
-    /// (answers+authorities+additionals) is 0. Ignores OPT pseudo-records.
+    /// (answers+authorities+additionals) is 0 unless `min_ttl` overrides it.
+    /// Non-OPT record TTLs are clamped to `min_ttl..=max_ttl` when non-zero.
+    /// Ignores OPT pseudo-records.
     pub fn insert(&mut self, key: Key, message: &Message, now: Instant) -> bool {
-        let Some(entries) = self.entries.as_mut() else {
+        if self.entries.is_none() {
+            return false;
+        }
+        let Some(raw_min_ttl) = cacheable_min_ttl(message) else {
+            self.stats.rejected += 1;
             return false;
         };
-        let Some(min_ttl) = cacheable_min_ttl(message) else {
+        if raw_min_ttl == 0 && self.min_ttl == 0 {
             self.stats.rejected += 1;
+            return false;
+        }
+        let mut stored = message.clone();
+        clamp_ttls(&mut stored, self.min_ttl, self.max_ttl);
+        let Some(min_ttl) = min_ttl(&stored).filter(|ttl| *ttl > 0) else {
+            self.stats.rejected += 1;
+            return false;
+        };
+        let Some(entries) = self.entries.as_mut() else {
             return false;
         };
         let replacing = entries.contains(&key);
         let entry = Entry {
-            message: message.clone(),
+            message: stored,
             min_ttl,
             inserted: now,
         };
@@ -138,19 +191,54 @@ impl Cache {
     pub fn stats(&self) -> Stats {
         self.stats
     }
+
+    /// Applies the configured TTL bounds to a response before it is sent to the
+    /// client, while caching is enabled. No-op when both bounds are 0.
+    pub(crate) fn clamp_message_ttls(&self, message: &mut Message) {
+        if self.entries.is_some() {
+            clamp_ttls(message, self.min_ttl, self.max_ttl);
+        }
+    }
 }
 
-fn cacheable_min_ttl(message: &Message) -> Option<u32> {
-    let cacheable = message.metadata.message_type == MessageType::Response
+fn cacheable_shape(message: &Message) -> bool {
+    message.metadata.message_type == MessageType::Response
         && !message.metadata.truncation
         && matches!(
             message.metadata.response_code,
             ResponseCode::NoError | ResponseCode::NXDomain
-        );
-    if !cacheable {
+        )
+}
+
+/// Returns the minimum record TTL for a cacheable response shape, including 0
+/// so the caller can let a configured `min_ttl` override it.
+fn cacheable_min_ttl(message: &Message) -> Option<u32> {
+    if !cacheable_shape(message) {
         return None;
     }
-    min_ttl(message).filter(|ttl| *ttl > 0)
+    min_ttl(message)
+}
+
+fn clamp_ttls(message: &mut Message, min_ttl: u32, max_ttl: u32) {
+    if min_ttl == 0 && max_ttl == 0 {
+        return;
+    }
+    for record in message
+        .answers
+        .iter_mut()
+        .chain(message.authorities.iter_mut())
+        .chain(message.additionals.iter_mut())
+        .filter(|record| record.record_type() != RecordType::OPT)
+    {
+        let mut ttl = record.ttl;
+        if max_ttl > 0 {
+            ttl = ttl.min(max_ttl);
+        }
+        if min_ttl > 0 {
+            ttl = ttl.max(min_ttl);
+        }
+        record.ttl = ttl;
+    }
 }
 
 fn min_ttl(message: &Message) -> Option<u32> {

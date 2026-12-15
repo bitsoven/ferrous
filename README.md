@@ -48,6 +48,17 @@ truncation.
   (`tls://ADDR#SERVER_NAME`) and DoH (`https://…/dns-query`), with optional
   extra CA roots. DoT opens a fresh TLS connection per query (documented
   shortcut); reuse is not implemented yet.
+- runtime DNS settings (`GET`/`PUT /api/dns`, full replacement, persisted in
+  the state DB and seeded from `[upstream]`/`cache_capacity` on first start):
+  sequential or parallel upstream racing, fallback upstreams, per-domain
+  upstreams (longest suffix wins; replaces the global list for matching names,
+  with fallback applied only after the selected list fails), private reverse
+  servers for private `in-addr.arpa`/`ip6.arpa` PTRs, live cache
+  enable/capacity/TTL clamp (`0` TTL override means off), AAAA NODATA toggle,
+  client allow/disallow CIDRs, disallowed domains (REFUSED before filtering),
+  per-client token-bucket rate limiting (REFUSED) and rebinding protection
+  (private A/AAAA answers REFUSED unless the name is allowlisted). DNSSEC
+  validation is not implemented and no toggle is exposed.
 - not implemented: DoQ upstream (no stable hickory 0.26 client; unverifiable
   here).
 

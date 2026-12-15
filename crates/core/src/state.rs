@@ -14,6 +14,7 @@ mod blocking;
 mod clients;
 mod devices;
 mod dhcp;
+mod dns;
 mod rewrites;
 mod rules;
 mod safety;
@@ -117,6 +118,7 @@ impl Store {
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL;{SCHEMA}"))
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
+        dns::migrate(&conn).map_err(sql_error)?;
         services::migrate(&conn).map_err(sql_error)?;
         rules::migrate(&conn).map_err(sql_error)?;
         blocking::migrate(&conn).map_err(sql_error)?;

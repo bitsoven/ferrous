@@ -8,6 +8,7 @@ use async_trait::async_trait;
 pub(crate) mod auth;
 mod devices;
 mod dhcp;
+mod dns;
 mod fixtures;
 mod guardian;
 mod query;
@@ -21,11 +22,11 @@ use fixtures::{seed_client, seed_list, seed_time_request};
 use crate::{
     ApiError, Backend, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
     DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
-    DhcpStaticLeaseView, DhcpView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
-    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView,
-    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
-    RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery,
-    StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianPatch, GuardianView, ListPatch,
+    ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
+    PresetView, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView,
+    RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
     WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
     WireguardView,
 };
@@ -47,6 +48,7 @@ pub(crate) struct FakeState {
     blocking: BlockingView,
     rewrites: Vec<RewriteView>,
     safe_search_enabled: bool,
+    dns: DnsSettingsView,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -98,6 +100,7 @@ impl FakeBackend {
                 },
                 rewrites: Vec::new(),
                 safe_search_enabled: false,
+                dns: dns::seed(),
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -167,6 +170,15 @@ impl Backend for FakeBackend {
             list_count: 1,
             client_count: 1,
         })
+    }
+    async fn dns_settings(&self) -> Result<DnsSettingsView, ApiError> {
+        dns::get(self)
+    }
+    async fn update_dns_settings(
+        &self,
+        settings: DnsSettingsView,
+    ) -> Result<DnsSettingsView, ApiError> {
+        dns::update(self, settings)
     }
     async fn check_update(&self) -> Result<UpdateView, ApiError> {
         let state = self.lock();

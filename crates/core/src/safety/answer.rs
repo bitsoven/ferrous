@@ -66,7 +66,7 @@ impl Forwarder {
         if matches!(qtype, RecordType::A | RecordType::AAAA)
             && let Some(synthetic) = synthetic_request(target, qtype)
         {
-            match self.resolve(&synthetic).await {
+            match self.resolve_alias(&synthetic).await {
                 Ok(message) => {
                     answers.extend(
                         message

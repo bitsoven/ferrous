@@ -8,14 +8,15 @@ use std::time::Instant;
 use async_trait::async_trait;
 use ferrous_api::{
     ApiError, Backend, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, ListPatch, ListView, NewClient, NewList,
-    NewRewrite, QueryEntry, QueryLogPage, QueryLogQuery, RewritePatch, RewriteView, SafetyUpdate,
-    SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
+    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, ListPatch, ListView,
+    NewClient, NewList, NewRewrite, QueryEntry, QueryLogPage, QueryLogQuery, RewritePatch,
+    RewriteView, SafetyUpdate, SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
 use crate::cache::Cache;
 use crate::devices::Devices;
 use crate::dhcp::DhcpManager;
+use crate::dns_settings::SharedDns;
 use crate::error::Error;
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -29,6 +30,7 @@ use views::{api, client_view, count_item, day_stat, list_view};
 mod auth;
 mod devices;
 mod dhcp;
+mod dns;
 mod guardian;
 mod rules;
 mod safety;
@@ -57,6 +59,7 @@ pub(crate) struct ApiBackend {
     pub(super) wireguard: Arc<WireguardManager>,
     pub(super) dhcp: Arc<DhcpManager>,
     pub(super) devices: Arc<Devices>,
+    pub(super) dns: SharedDns,
     pub(super) started: Instant,
 }
 
@@ -72,6 +75,7 @@ pub(crate) struct ApiBackendDeps {
     pub wireguard: Arc<WireguardManager>,
     pub dhcp: Arc<DhcpManager>,
     pub devices: Arc<Devices>,
+    pub dns: SharedDns,
 }
 
 impl ApiBackend {
@@ -88,6 +92,7 @@ impl ApiBackend {
             wireguard: deps.wireguard,
             dhcp: deps.dhcp,
             devices: deps.devices,
+            dns: deps.dns,
             started: Instant::now(),
         })
     }
@@ -117,6 +122,17 @@ impl Backend for ApiBackend {
             list_count: self.store.lists().map_err(api)?.len(),
             client_count: self.store.count_clients().map_err(api)?,
         })
+    }
+
+    async fn dns_settings(&self) -> Result<DnsSettingsView, ApiError> {
+        self.dns_settings_api().await
+    }
+
+    async fn update_dns_settings(
+        &self,
+        settings: DnsSettingsView,
+    ) -> Result<DnsSettingsView, ApiError> {
+        self.update_dns_settings_api(settings).await
     }
 
     async fn check_update(&self) -> Result<UpdateView, ApiError> {

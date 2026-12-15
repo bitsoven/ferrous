@@ -3,11 +3,11 @@ use async_trait::async_trait;
 use crate::{
     ApiError, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
     DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
-    DhcpStaticLeaseView, DhcpView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
-    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView,
-    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
-    RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery,
-    StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianPatch, GuardianView, ListPatch,
+    ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
+    PresetView, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView,
+    RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
     WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
     WireguardView,
 };
@@ -16,6 +16,11 @@ use crate::{
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     async fn status(&self) -> Result<StatusView, ApiError>;
+    async fn dns_settings(&self) -> Result<DnsSettingsView, ApiError>;
+    async fn update_dns_settings(
+        &self,
+        settings: DnsSettingsView,
+    ) -> Result<DnsSettingsView, ApiError>;
     async fn check_update(&self) -> Result<UpdateView, ApiError>;
     async fn devices(&self) -> Result<Vec<DeviceView>, ApiError>;
     async fn patch_device(&self, key: String, patch: DevicePatch) -> Result<DeviceView, ApiError>;

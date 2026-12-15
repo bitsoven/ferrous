@@ -3,6 +3,7 @@ mod blocking;
 mod clients;
 mod devices;
 mod dhcp;
+mod dns;
 mod error;
 mod fake;
 mod guardian;

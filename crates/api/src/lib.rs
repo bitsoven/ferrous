@@ -4,6 +4,7 @@
 mod auth;
 mod backend;
 mod dhcp;
+mod dns;
 mod dto;
 mod error;
 mod guardian;
@@ -18,6 +19,10 @@ mod wireguard;
 mod tests;
 
 pub use backend::Backend;
+pub use dns::{
+    CacheSettings, DnsSettingsView, DomainUpstreams, LoadBalance, RateLimitSettings,
+    RebindingSettings,
+};
 pub use dto::{
     BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView, CountItem,
     DEVICE_TYPES, DayStat, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
