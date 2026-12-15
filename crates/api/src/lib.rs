@@ -3,6 +3,7 @@
 
 mod auth;
 mod backend;
+mod backup;
 mod dhcp;
 mod dns;
 mod dto;
@@ -20,6 +21,12 @@ mod wireguard;
 mod tests;
 
 pub use backend::Backend;
+pub use backup::{
+    BACKUP_FORMAT, BACKUP_VERSION, BackupBlocking, BackupClient, BackupData, BackupDevice,
+    BackupDhcp, BackupDhcpSettings, BackupDocument, BackupGuardian, BackupList, BackupQueryLog,
+    BackupQuota, BackupRewrite, BackupRule, BackupSafety, BackupSchedule, BackupService,
+    BackupStaticLease, RestoreCounts, RestoreSummary,
+};
 pub use dns::{
     CacheSettings, DnsSettingsView, DomainUpstreams, LoadBalance, RateLimitSettings,
     RebindingSettings,

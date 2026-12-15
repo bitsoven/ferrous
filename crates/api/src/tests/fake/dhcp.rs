@@ -145,7 +145,7 @@ fn ensure_unique(
     Ok(())
 }
 
-fn validate_settings(input: &DhcpSettingsInput) -> Result<DhcpSettingsInput, ApiError> {
+pub(super) fn validate_settings(input: &DhcpSettingsInput) -> Result<DhcpSettingsInput, ApiError> {
     let listen: SocketAddr = input
         .listen
         .trim()
@@ -273,7 +273,7 @@ fn validate_range(
     Ok(())
 }
 
-fn validate_static(
+pub(super) fn validate_static(
     input: &DhcpStaticLeaseInput,
 ) -> Result<(String, String, Option<String>), ApiError> {
     let mac = normalize_mac(&input.mac)

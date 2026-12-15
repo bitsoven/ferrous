@@ -54,7 +54,7 @@ impl ApiBackend {
     }
 }
 
-fn to_core(view: DnsSettingsView) -> DnsSettings {
+pub(crate) fn to_core(view: DnsSettingsView) -> DnsSettings {
     DnsSettings {
         upstreams: view.upstreams,
         load_balance: match view.load_balance {
@@ -93,7 +93,7 @@ fn to_core(view: DnsSettingsView) -> DnsSettings {
     }
 }
 
-fn from_core(settings: &DnsSettings) -> DnsSettingsView {
+pub(crate) fn from_core(settings: &DnsSettings) -> DnsSettingsView {
     DnsSettingsView {
         upstreams: settings.upstreams.clone(),
         load_balance: match settings.load_balance {

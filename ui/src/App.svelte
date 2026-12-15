@@ -18,6 +18,7 @@
   import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
   import Stats from './components/Stats.svelte';
+  import Backup from './components/Backup.svelte';
 
   let phase = $state('checking'); // checking | login | ready | error
   let sessionError = $state('');
@@ -272,6 +273,8 @@
             <QueryLog />
           {:else if tab === 'stats'}
             <Stats />
+          {:else if tab === 'backup'}
+            <Backup />
           {/if}
         {/key}
       </main>

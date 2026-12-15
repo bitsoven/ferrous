@@ -169,7 +169,7 @@ pub(crate) struct Guardian {
     log: Option<LogReader>,
     http: reqwest::Client,
     webhook: Option<String>,
-    alert_categories: Vec<String>,
+    alert_categories: RwLock<Vec<String>>,
     alerts: Mutex<AlertTracker>,
 }
 
@@ -187,10 +187,12 @@ impl Guardian {
             log,
             http,
             webhook,
-            alert_categories: alert_categories
-                .into_iter()
-                .map(|c| c.trim().to_ascii_lowercase())
-                .collect(),
+            alert_categories: RwLock::new(
+                alert_categories
+                    .into_iter()
+                    .map(|c| c.trim().to_ascii_lowercase())
+                    .collect(),
+            ),
             alerts: Mutex::new(AlertTracker::default()),
         };
         guardian.reload()?;
@@ -199,6 +201,12 @@ impl Guardian {
 
     /// Re-reads pause flags, client IPs and quotas from the store.
     pub(crate) fn reload(&self) -> Result<()> {
+        if let Some(categories) = self.store.alert_categories()? {
+            *self
+                .alert_categories
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = categories;
+        }
         let household_paused = self.store.household_paused()?;
         let household_paused_until = self.store.household_paused_until()?;
         let quotas = self.store.quotas()?;
@@ -277,7 +285,12 @@ impl Guardian {
         category: Option<&str>,
     ) -> Option<AlertPayload> {
         let category = category?;
-        if self.webhook.is_none() || !self.alert_categories.iter().any(|known| known == category) {
+        self.webhook.as_ref()?;
+        let alert_categories = self
+            .alert_categories
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !alert_categories.iter().any(|known| known == category) {
             return None;
         }
         let now = unix_now();

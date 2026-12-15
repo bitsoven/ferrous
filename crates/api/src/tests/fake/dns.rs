@@ -25,7 +25,7 @@ pub(super) fn update(
     Ok(settings)
 }
 
-fn normalize(settings: &mut DnsSettingsView) -> Result<(), ApiError> {
+pub(super) fn normalize(settings: &mut DnsSettingsView) -> Result<(), ApiError> {
     if settings.upstreams.is_empty() {
         return Err(ApiError::Invalid("upstreams must not be empty".into()));
     }

@@ -8,10 +8,11 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use ferrous_api::{
-    ApiError, Backend, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
+    ApiError, Backend, BackupDocument, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
     DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, ListPatch, ListView,
-    NewClient, NewList, NewRewrite, PauseRequest, QueryLogQuery, QueryLogSettings, RewritePatch,
-    RewriteView, SafetyUpdate, SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
+    NewClient, NewList, NewRewrite, PauseRequest, QueryLogQuery, QueryLogSettings, RestoreSummary,
+    RewritePatch, RewriteView, SafetyUpdate, SafetyView, StatsQuery, StatsView, StatusView,
+    UpdateView,
 };
 
 use crate::cache::Cache;
@@ -29,9 +30,10 @@ use crate::wg_manager::WireguardManager;
 use views::{api, client_view, list_view};
 
 mod auth;
+mod backup;
 mod devices;
 mod dhcp;
-mod dns;
+pub(crate) mod dns;
 mod guardian;
 mod querylog;
 mod rules;
@@ -101,6 +103,14 @@ impl ApiBackend {
 
 #[async_trait]
 impl Backend for ApiBackend {
+    async fn backup(&self) -> Result<BackupDocument, ApiError> {
+        self.backup_api().await
+    }
+
+    async fn restore_backup(&self, document: BackupDocument) -> Result<RestoreSummary, ApiError> {
+        self.restore_backup_api(document).await
+    }
+
     async fn status(&self) -> Result<StatusView, ApiError> {
         let (stats, entries, capacity) = {
             let cache = self

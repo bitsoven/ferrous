@@ -1,13 +1,13 @@
 use async_trait::async_trait;
 
 use crate::{
-    ApiError, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
-    DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
+    ApiError, BackupDocument, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate,
+    ClientView, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
     DhcpStaticLeaseView, DhcpView, DnsSettingsView, GuardianPatch, GuardianView, ListPatch,
     ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
     PauseRequest, PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
-    RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    RestoreSummary, RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView,
+    ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
     TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
     WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
@@ -16,6 +16,8 @@ use crate::{
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     async fn status(&self) -> Result<StatusView, ApiError>;
+    async fn backup(&self) -> Result<BackupDocument, ApiError>;
+    async fn restore_backup(&self, document: BackupDocument) -> Result<RestoreSummary, ApiError>;
     async fn dns_settings(&self) -> Result<DnsSettingsView, ApiError>;
     async fn update_dns_settings(
         &self,

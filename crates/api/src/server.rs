@@ -7,7 +7,8 @@ use axum::{
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{
-    Backend, auth::require_auth, dhcp, dns, guardian, handlers, rules, safety, session, wireguard,
+    Backend, auth::require_auth, backup, dhcp, dns, guardian, handlers, rules, safety, session,
+    wireguard,
 };
 
 /// HTTP API configuration.
@@ -59,6 +60,8 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/status", get(handlers::get_status))
+        .route("/api/backup", get(backup::get_backup))
+        .route("/api/backup/restore", post(backup::restore_backup))
         .route("/api/dns", get(dns::get_dns).put(dns::put_dns))
         .route("/api/update", get(handlers::get_update))
         .route("/api/devices", get(handlers::get_devices))
