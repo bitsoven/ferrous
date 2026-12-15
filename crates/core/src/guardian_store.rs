@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS grants (
 
 pub(crate) const HOUSEHOLD_PAUSED: &str = "household_paused";
 const HOUSEHOLD_PAUSED_UNTIL: &str = "household_paused_until";
+pub(crate) const ALERT_CATEGORIES: &str = "alert_categories";
 const MAX_QUOTA_MINUTES: u32 = 1440;
 const MAX_REQUEST_MINUTES: u32 = 240;
 
@@ -116,6 +117,19 @@ impl Store {
         )
         .map_err(sql_error)?;
         Ok(())
+    }
+
+    /// Restored alert categories; `None` means the configured default applies.
+    pub fn alert_categories(&self) -> Result<Option<Vec<String>>> {
+        let Some(raw) = self.setting(ALERT_CATEGORIES)? else {
+            return Ok(None);
+        };
+        let categories = raw
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect();
+        Ok(Some(categories))
     }
 
     pub fn household_paused(&self) -> Result<bool> {
@@ -331,7 +345,7 @@ impl Store {
     }
 }
 
-fn validate_quota(minutes: u32, days_mask: u8) -> Result<()> {
+pub(crate) fn validate_quota(minutes: u32, days_mask: u8) -> Result<()> {
     if !(1..=MAX_QUOTA_MINUTES).contains(&minutes) {
         return Err(Error::Config(format!(
             "minutes must be 1..={MAX_QUOTA_MINUTES}"

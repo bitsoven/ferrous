@@ -91,6 +91,13 @@ export const SECTIONS = [
     icon: 'stats',
     subtitle: 'Trends for queries and blocked traffic over time.',
   },
+  {
+    id: 'backup',
+    label: 'Backup',
+    title: 'Backup & restore',
+    icon: 'database',
+    subtitle: 'Export your non-secret configuration as JSON and restore it from a backup file.',
+  },
 ];
 
 export const sectionById = (id) => SECTIONS.find((s) => s.id === id) ?? SECTIONS[0];

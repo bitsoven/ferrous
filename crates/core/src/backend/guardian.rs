@@ -16,7 +16,7 @@ impl ApiBackend {
     pub(super) async fn guardian_api(&self) -> Result<GuardianView, ApiError> {
         let paused = self.store.household_paused().map_err(api)?;
         let until = self.store.household_paused_until().map_err(api)?;
-        Ok(self.guardian_view(paused, until))
+        Ok(self.guardian_view(paused, until, self.effective_alert_categories()))
     }
 
     pub(super) async fn set_guardian_api(
@@ -27,7 +27,11 @@ impl ApiBackend {
             .set_household_paused(patch.household_paused)
             .map_err(api)?;
         self.guardian.reload().map_err(api)?;
-        Ok(self.guardian_view(patch.household_paused, None))
+        Ok(self.guardian_view(
+            patch.household_paused,
+            None,
+            self.effective_alert_categories(),
+        ))
     }
 
     pub(super) async fn pause_guardian_api(
@@ -38,13 +42,13 @@ impl ApiBackend {
         let until = unix_now().saturating_add(i64::from(pause.minutes) * 60);
         self.store.set_household_paused_until(until).map_err(api)?;
         self.guardian.reload().map_err(api)?;
-        Ok(self.guardian_view(true, Some(until)))
+        Ok(self.guardian_view(true, Some(until), self.effective_alert_categories()))
     }
 
     pub(super) async fn resume_guardian_api(&self) -> Result<GuardianView, ApiError> {
         self.store.set_household_paused(false).map_err(api)?;
         self.guardian.reload().map_err(api)?;
-        Ok(self.guardian_view(false, None))
+        Ok(self.guardian_view(false, None, self.effective_alert_categories()))
     }
 
     pub(super) async fn pause_client_api(
@@ -173,13 +177,18 @@ impl ApiBackend {
 }
 
 impl ApiBackend {
-    fn guardian_view(&self, paused: bool, until: Option<i64>) -> GuardianView {
+    fn guardian_view(
+        &self,
+        paused: bool,
+        until: Option<i64>,
+        alert_categories: Vec<String>,
+    ) -> GuardianView {
         let (household_paused, household_paused_until_unix) =
             effective_pause(paused, until, unix_now());
         GuardianView {
             household_paused,
             household_paused_until_unix,
-            alert_categories: self.alert_categories.clone(),
+            alert_categories,
             alert_webhook_configured: self.alert_webhook_configured,
         }
     }

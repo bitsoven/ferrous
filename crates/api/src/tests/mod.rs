@@ -1,4 +1,5 @@
 mod auth;
+mod backup;
 mod blocking;
 mod clients;
 mod devices;

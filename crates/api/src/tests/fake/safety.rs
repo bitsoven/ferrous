@@ -4,7 +4,7 @@ use crate::{ApiError, NewRewrite, RewritePatch, RewriteView, SafetyUpdate, Safet
 
 use super::{FakeBackend, alloc_id};
 
-fn normalize_domain(raw: &str) -> Result<String, ApiError> {
+pub(super) fn normalize_domain(raw: &str) -> Result<String, ApiError> {
     let trimmed = raw.trim().trim_end_matches('.').to_ascii_lowercase();
     if trimmed.is_empty() {
         return Err(ApiError::Invalid("domain must not be empty".into()));
@@ -27,7 +27,10 @@ fn normalize_domain(raw: &str) -> Result<String, ApiError> {
     Ok(trimmed)
 }
 
-fn normalize_answer(answer: &str, kind: Option<&str>) -> Result<(String, String), ApiError> {
+pub(super) fn normalize_answer(
+    answer: &str,
+    kind: Option<&str>,
+) -> Result<(String, String), ApiError> {
     let raw = answer.trim();
     let explicit = kind
         .map(|kind| kind.trim().to_ascii_uppercase())

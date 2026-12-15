@@ -7,6 +7,7 @@
 mod auth;
 mod auth_store;
 mod backend;
+mod backup;
 mod blocking;
 mod cache;
 pub mod config;

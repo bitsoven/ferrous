@@ -54,7 +54,7 @@ fn kind(text: &str) -> String {
     }
 }
 
-fn validate(text: &str) -> Result<&str, ApiError> {
+pub(super) fn validate(text: &str) -> Result<&str, ApiError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(ApiError::Invalid("rule must not be empty".into()));

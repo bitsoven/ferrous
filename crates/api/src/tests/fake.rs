@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 
+mod backup;
 mod devices;
 mod dhcp;
 mod dns;
@@ -19,20 +20,26 @@ pub(crate) use state::FakeBackend;
 use state::{alloc_id, validate_ip};
 
 use crate::{
-    ApiError, Backend, BlockingUpdate, BlockingView, CertificateUpload, ClientPatch,
-    ClientServicesUpdate, ClientView, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionUpdate,
-    EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota,
-    NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest, PresetView, QueryLogPage,
-    QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
-    RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceView, ServicesUpdate,
-    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView,
-    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
-    WireguardView,
+    ApiError, Backend, BackupDocument, BlockingUpdate, BlockingView, CertificateUpload,
+    ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView, DhcpLeaseView,
+    DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView,
+    EncryptionUpdate, EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
+    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest,
+    PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
+    RestoreSummary, RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView,
+    SelfSignedRequest, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView,
+    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
+    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 #[async_trait]
 impl Backend for FakeBackend {
+    async fn backup(&self) -> Result<BackupDocument, ApiError> {
+        Ok(backup::export(self))
+    }
+    async fn restore_backup(&self, document: BackupDocument) -> Result<RestoreSummary, ApiError> {
+        backup::restore(self, document)
+    }
     async fn status(&self) -> Result<StatusView, ApiError> {
         Ok(StatusView {
             version: "0.0.0-test".into(),
