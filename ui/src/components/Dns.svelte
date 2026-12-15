@@ -8,17 +8,6 @@
     { id: 'resolver', label: 'Resolver' },
     { id: 'access', label: 'Access & protection' },
     { id: 'rewrites', label: 'Rewrites' },
-    { id: 'safety', label: 'Safe Search' },
-  ];
-
-  const SAFE_SERVICES = [
-    'Google',
-    'Bing',
-    'DuckDuckGo',
-    'Yandex',
-    'YouTube',
-    'Ecosia',
-    'Pixabay',
   ];
 
   let activeTab = $state('resolver');
@@ -46,14 +35,6 @@
   let rewriteDialogError = $state('');
   let rewriteSaving = $state(false);
   let rewriteFirstInput = $state(null);
-
-  // ---------- Safe Search ----------
-  let safetyEnabled = $state(false);
-  let safetyLoaded = $state(false);
-  let safetyLoading = $state(true);
-  let safetySaving = $state(false);
-  let safetyError = $state('');
-  let safetyNotice = $state('');
 
   function toNumber(value) {
     if (value === '' || value === null || value === undefined) return 0;
@@ -194,27 +175,12 @@
     }
   }
 
-  async function loadSafety() {
-    safetyLoading = true;
-    safetyError = '';
-    try {
-      const res = await dnsApi.safety();
-      safetyEnabled = Boolean(res.safeSearchEnabled);
-      safetyLoaded = true;
-      safetyNotice = '';
-    } catch (e) {
-      safetyError = e.message || 'Could not load Safe Search state.';
-    } finally {
-      safetyLoading = false;
-    }
-  }
-
   async function reloadAll() {
     if (reloading) return;
     if (dnsLoaded && dnsDirty && !confirm('Discard unsaved DNS settings changes?')) return;
     reloading = true;
     try {
-      await Promise.all([loadDns(), loadRewrites(), loadSafety()]);
+      await Promise.all([loadDns(), loadRewrites()]);
     } finally {
       reloading = false;
     }
@@ -322,25 +288,6 @@
       rowBusy = { ...rowBusy, [row.id]: false };
     }
   }
-
-  async function toggleSafety() {
-    if (safetySaving || !safetyLoaded) return;
-    const next = !safetyEnabled;
-    safetySaving = true;
-    safetyError = '';
-    safetyNotice = '';
-    safetyEnabled = next;
-    try {
-      const res = await dnsApi.saveSafety(next);
-      safetyEnabled = Boolean(res.safeSearchEnabled);
-      safetyNotice = safetyEnabled ? 'Safe Search enabled.' : 'Safe Search disabled.';
-    } catch (e) {
-      safetyEnabled = !next;
-      safetyError = e.message || 'Could not update Safe Search.';
-    } finally {
-      safetySaving = false;
-    }
-  }
 </script>
 
 <svelte:window onkeydown={onWindowKeydown} />
@@ -441,7 +388,7 @@
 <div class="stack">
   <PageHeader
     title="DNS settings"
-    subtitle="Upstreams, cache, local rewrites, Safe Search and DNS access controls."
+    subtitle="Upstreams, cache, local rewrites and DNS access controls."
   >
     {#snippet actions()}
       {#if (activeTab === 'resolver' || activeTab === 'access') && dnsDirty}
@@ -451,14 +398,14 @@
         type="button"
         class="btn"
         onclick={reloadAll}
-        disabled={reloading || dnsLoading || rewritesLoading || safetyLoading}
+        disabled={reloading || dnsLoading || rewritesLoading}
       >
         <Icon
           name="refresh"
           size={15}
-          class={reloading || dnsLoading || rewritesLoading || safetyLoading ? 'spin' : ''}
+          class={reloading || dnsLoading || rewritesLoading ? 'spin' : ''}
         />
-        {reloading ? 'Reloading…' : 'Reload'}
+        {reloading ? 'Refreshing…' : 'Refresh'}
       </button>
       {#if activeTab === 'resolver' || activeTab === 'access'}
         <button
@@ -986,76 +933,6 @@
         </section>
       {/if}
     </div>
-  {:else if activeTab === 'safety'}
-    <div class="stack">
-      {#if safetyLoading && !safetyLoaded}
-        <div class="card">
-          <div class="loading">Loading Safe Search state…</div>
-        </div>
-      {:else if !safetyLoaded}
-        <div class="card stack">
-          <div class="alert alert-error" role="alert">
-            <Icon name="alert" size={16} />
-            <span>{safetyError || 'Could not load Safe Search state.'}</span>
-          </div>
-          <div>
-            <button type="button" class="btn" onclick={loadSafety}>
-              <Icon name="refresh" size={15} /> Retry
-            </button>
-          </div>
-        </div>
-      {:else}
-        {#if safetyError}
-          <div class="alert alert-error" role="alert">
-            <Icon name="alert" size={16} />
-            <span>{safetyError}</span>
-          </div>
-        {/if}
-        {#if safetyNotice}
-          <div class="alert alert-ok" role="status">
-            <Icon name="check" size={16} />
-            <span>{safetyNotice}</span>
-          </div>
-        {/if}
-        <section class="card stack">
-          <div class="card-head">
-            <h2 class="card-title"><Icon name="shield" size={17} /> Safe Search</h2>
-            <div class="switch-wrap">
-              <span class="small muted">{safetyEnabled ? 'On' : 'Off'}</span>
-              <button
-                type="button"
-                class="switch"
-                role="switch"
-                aria-checked={safetyEnabled}
-                aria-label="Enable Safe Search"
-                aria-busy={safetySaving}
-                disabled={safetySaving}
-                onclick={toggleSafety}
-              ></button>
-            </div>
-          </div>
-          <p class="small muted">
-            Safe Search forces strict content filtering for every client on your network. Toggling
-            saves immediately, takes effect live, and persists across restarts.
-          </p>
-          <div>
-            <span class="field-label">Enforced services</span>
-            <div class="chips chips-block">
-              {#each SAFE_SERVICES as svc (svc)}
-                <span class="chip">{svc}</span>
-              {/each}
-            </div>
-          </div>
-          <p class="small muted safety-note">
-            <Icon name="info" size={15} />
-            <span>
-              While enabled, queries to these search engines, YouTube, and image sites are aliased to
-              their safe-search hostnames. Local rewrites take precedence.
-            </span>
-          </p>
-        </section>
-      {/if}
-    </div>
   {/if}
 </div>
 
@@ -1284,8 +1161,7 @@
     min-width: 0;
   }
 
-  .editor .field > span,
-  .field-label {
+  .editor .field > span {
     font-size: 0.68rem;
     font-weight: 650;
     text-transform: uppercase;
@@ -1355,20 +1231,6 @@
 
   .rewrite-table {
     min-width: 560px;
-  }
-
-  .chips-block {
-    margin-top: 0.45rem;
-  }
-
-  .safety-note {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.4rem;
-  }
-
-  .safety-note :global(.icon) {
-    margin-top: 0.1rem;
   }
 
   .field p.small {
