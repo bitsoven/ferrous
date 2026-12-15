@@ -8,6 +8,22 @@ image.
 Ports used when configured: DNS `53/udp` and `53/tcp`, admin API/UI `5301/tcp`,
 WireGuard `51820/udp`.
 
+## Install script
+
+`install.sh` in the repository root does the systemd steps below in one pass:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
+```
+
+It detects `x86_64`, `aarch64` or `armv7`, downloads the matching release
+tarball, verifies it against `SHA256SUMS`, installs to `/usr/local/bin`,
+`/usr/share/ferrous/ui` and `/etc/ferrous`, creates the `ferrous` system user
+and starts the unit. Options (`--version`, `--prefix`, `--no-service`,
+`--dry-run`) are listed by `sh install.sh --help`; with `curl | sh` pass them
+after `sh -s --`. The starter config is only written when none exists, and
+`api_listen` stays loopback until you change it.
+
 ## systemd (normal install)
 
 The unit is `packaging/ferrous.service`. It runs as the unprivileged `ferrous`
@@ -172,8 +188,9 @@ prerequisite is missing, it fails before building anything. Binaries are
 stripped with a target `*-strip` tool, `llvm-strip`, or Linux `strip` when one
 is available (a warning is printed otherwise).
 
-Output: `dist/ferrous-<version>-<target>.tar.gz` (contains the `ferrous`
-binary at the archive root) and `dist/SHA256SUMS`.
+Output: `dist/ferrous-<version>-<target>.tar.gz` (contains `ferrous` at the
+archive root, the prebuilt admin UI in `ui/`, and `ferrous.service`) and
+`dist/SHA256SUMS`.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`: a matrix job builds
 each target with `houseabsolute/actions-rust-cross@v1.0.8`, strips it,

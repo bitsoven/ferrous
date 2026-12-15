@@ -223,6 +223,17 @@ warnings instead of being dropped silently.
 
 ## Deploy
 
+- **Install script** (Linux, x86-64 or ARM): installs the static binary, the
+  admin UI, a starter config and a hardened systemd unit.
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/bitsoven/ferrous/main/install.sh | sudo sh
+  ```
+
+  Pass flags through `sh -s --` (for example
+  `... | sudo sh -s -- --version v0.1.0`), or download both the tarball and
+  `install.sh` from [releases](https://github.com/bitsoven/ferrous/releases),
+  which is the option to prefer for anything long-lived.
 - **Docker**: `docker compose up -d` with `docker-compose.yml`; mount your config
   and data, and note that port 53 may be taken by `systemd-resolved`.
 - **systemd**: `packaging/ferrous.service` (hardened unit, `CAP_NET_BIND_SERVICE`,
