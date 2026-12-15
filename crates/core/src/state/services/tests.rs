@@ -225,3 +225,27 @@ fn migration_adds_services_override_to_existing_clients_table() {
         let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
     }
 }
+
+#[test]
+fn add_service_block_merges_without_overwriting() {
+    let store = store();
+    let window = schedule(1, 540, 1020);
+    assert!(
+        store
+            .add_service_block("youtube", Some(window))
+            .expect("insert")
+    );
+    assert!(!store.add_service_block("youtube", None).expect("duplicate"));
+    let rows = store.service_blocks().expect("blocks");
+    assert_eq!(
+        rows,
+        vec![ServiceBlockRow {
+            service_id: "youtube".into(),
+            schedule: Some(window),
+        }]
+    );
+    assert!(matches!(
+        store.add_service_block("no-such-service", None),
+        Err(Error::Config(_))
+    ));
+}

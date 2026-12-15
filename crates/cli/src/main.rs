@@ -145,11 +145,64 @@ fn run_import(
     Ok(())
 }
 
+// One summary block keeps counts, settings and warnings for one source together.
 fn print_report(label: &str, report: ImportReport) {
     println!(
         "{label}: {} lists added, {} skipped; {} clients added, {} skipped",
         report.lists_added, report.lists_skipped, report.clients_added, report.clients_skipped
     );
+    let has_details = report.client_overrides_added > 0
+        || report.client_services_added > 0
+        || report.services_added > 0
+        || report.services_skipped > 0
+        || report.rules_added > 0
+        || report.rules_skipped > 0
+        || report.rewrites_added > 0
+        || report.rewrites_skipped > 0
+        || report.static_leases_added > 0
+        || report.static_leases_skipped > 0
+        || report.safe_search_imported
+        || report.blocking_imported
+        || report.dns_settings_imported
+        || report.dhcp_settings_imported
+        || report.querylog_settings_imported;
+    if has_details {
+        println!(
+            "  services: {} added, {} skipped; client overrides: {} ({} services)",
+            report.services_added,
+            report.services_skipped,
+            report.client_overrides_added,
+            report.client_services_added
+        );
+        println!(
+            "  rules: {} added, {} skipped; rewrites: {} added, {} skipped; static leases: {} added, {} skipped",
+            report.rules_added,
+            report.rules_skipped,
+            report.rewrites_added,
+            report.rewrites_skipped,
+            report.static_leases_added,
+            report.static_leases_skipped
+        );
+        let mut imported = Vec::new();
+        if report.safe_search_imported {
+            imported.push("safe search");
+        }
+        if report.blocking_imported {
+            imported.push("blocking");
+        }
+        if report.dns_settings_imported {
+            imported.push("DNS");
+        }
+        if report.dhcp_settings_imported {
+            imported.push("DHCP");
+        }
+        if report.querylog_settings_imported {
+            imported.push("query log");
+        }
+        if !imported.is_empty() {
+            println!("  settings imported: {}", imported.join(", "));
+        }
+    }
     for warning in &report.warnings {
         println!("  warning: {warning}");
     }

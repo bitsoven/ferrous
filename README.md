@@ -350,8 +350,8 @@ Measured resource use (dev machine + blank target tables) is in
 
 ## Migrate from Pi-hole or AdGuard Home
 
-Imports write into the same SQLite state database the API manages, so lists and
-clients show up in the UI immediately:
+Imports write into the same SQLite state database the API manages, so imported
+data shows up in the UI immediately:
 
 ```sh
 ferrous import --pihole /etc/pihole/gravity.db --state-db /var/lib/ferrous/state.db
@@ -359,11 +359,84 @@ ferrous import --adguard /opt/AdGuardHome/AdGuardHome.yaml --state-db /var/lib/f
 ferrous import --adlists /etc/pihole/adlists.list --state-db /var/lib/ferrous/state.db
 ```
 
-Sources can be combined in one command. Re-running is safe: duplicate URLs and
-client IPs are counted as skipped. Imported clients get an empty list set, which
-means all enabled lists. Constructs Ferrous cannot represent yet (per-domain
-regex rules, groups, MAC-only client IDs, AdGuard `user_rules`) are reported as
-warnings instead of being dropped silently.
+Sources can be combined in one command. Re-running is safe: duplicate lists,
+clients, global services, rules, rewrites and static leases are counted as
+skipped. Existing rows that are not in the imported file are left untouched
+(imports merge; they never replace the current state), and settings are merged
+field-wise with the currently saved values/defaults. Imported clients get an
+empty list set, which means all enabled lists. Constructs Ferrous cannot
+represent are reported as warnings instead of being dropped silently.
+
+### What AdGuardHome.yaml imports
+
+- **Filters**: `filters` entries (`url`, `enabled`) become block lists; disabled
+  filters stay disabled. `whitelist_filters` are not imported (warning).
+- **Clients**: `clients.persistent` (and the legacy top-level client list).
+  Only the first plain IP identifier is used per client; `filtering_enabled:
+  false` marks the client disabled. Client `blocked_services` (`ids` list or an
+  array of ids/objects) becomes a per-client service override; unknown service
+  ids are warned and skipped, and `use_global_blocked_services: false` with no
+  ids creates an empty override. Extra IP identifiers, CIDR/MAC/ClientID
+  identifiers, tags, per-client upstreams, parental/safebrowsing settings,
+  per-client safe search, `use_global_settings: false`,
+  `ignore_querylog`/`ignore_statistics` and blocked-service schedules are warned
+  (schedules are applied always-on).
+- **Global blocked services**: `filtering.blocked_services` accepts a string,
+  list of strings/objects or `{ids, schedule}`; valid catalog ids are added
+  without removing existing blocks. Unknown ids and schedules are warned
+  (schedules are applied always-on).
+- **Rewrites**: top-level `rewrites` and `filtering.rewrites` (`domain`,
+  `answer`), with A/AAAA/CNAME inferred from the answer and wildcard domains
+  (`*.example`) supported. Invalid entries are warned and skipped; duplicate
+  `(domain, kind)` pairs are counted as skipped.
+- **Custom rules**: `user_rules` (and `filtering.user_rules`) are validated as
+  Ferrous rules and inserted enabled. Supported modifiers are `$important`,
+  `$badfilter`, `$dnstype`, `$client` and `$denyallow`; unsupported modifiers or
+  invalid rules are warned and skipped (`!` comments are ignored).
+- **Safe Search**: `filtering.safe_search.enabled` (legacy
+  `safesearch_enabled`) maps to the global Safe Search switch. Per-engine
+  toggles are not imported; a warning is emitted when partial engines are
+  disabled while Safe Search is enabled.
+- **Blocking mode**: `filtering.blocking_mode` maps `default`/`null_ip`,
+  `refused`, `nxdomain` and `custom_ip` (with `blocking_ipv4` and
+  `blocking_ipv6`). Unknown modes or incomplete custom addresses are warned and
+  skipped.
+- **DNS settings**: `upstream_dns` and `fallback_dns` (bare IPs get `:53`;
+  `udp://`, `tls://ADDR:PORT#SNI` and `https://` upstreams are accepted;
+  `quic://`/DoQ, `sdns://`, per-domain `[/domain/]` entries and hostname-only
+  DoT are warned/skipped), `upstream_mode` (`parallel` -> parallel;
+  empty/`sequential` -> sequential; `load_balance`/`fastest_addr`/unknown ->
+  sequential with warning), `cache_size` (0 disables; values above 1,000,000
+  are warned and ignored), `cache_ttl_min`/`cache_ttl_max` (seconds, max 7
+  days), `enable_dns_rebinding_protection` + `allowed_hostnames` (or
+  `allowed_domains`), `allowed_clients`, `disallowed_clients`,
+  `disallowed_domains`, and `ratelimit` (0 disables; otherwise requests/second
+  with the default burst of 200). The DNS settings row is written only when at
+  least one supported field validates and the merged upstream list is non-empty.
+  Listener fields (`bind_hosts`, `port`, `https`, `tls`), `enable_dnssec`,
+  `cache_optimistic`, `bootstrap_dns`, `edns_client_subnet`,
+  `ratelimit_subnet_len_ipv4/6`, `ratelimit_whitelist` and HTTP/3 flags are
+  warned and not imported.
+- **DHCP**: `dhcp.enabled` plus `dhcpv4` (or legacy `ipv4_conf`: `gateway_ip`,
+  `subnet_mask`, `range_start`, `range_end`, `lease_duration`) and
+  `v4_dns_servers`/`dns_servers` are validated with the DHCP settings rules and
+  saved only when valid; an invalid configuration is warned and skipped without
+  failing the import. `static_leases` (`mac`, `ip`, `hostname`) are validated
+  and inserted; invalid or conflicting reservations are warned/skipped. Dynamic
+  leases, DHCPv6, `interface_name`, a custom `local_domain_name` and
+  `dhcpv4.options` are not imported (warned when configured).
+- **Query log**: `querylog.interval` (Go duration such as `168h0m0s` or
+  `2160h`) is rounded to days and clamped to 1..=365 (warning when clamped or
+  unparseable), and `anonymize_client_ip` sets client anonymization.
+  `querylog.dir_path` and `enabled: false` are warned/not represented; query-log
+  files and history are not imported.
+- **Never imported**: `users` (web passwords/bcrypt hashes), TLS certificate and
+  private-key material, `whitelist_filters`, HTTP UI settings and unknown
+  sections. Warnings are generic and never print secret values.
+
+Module errors, malformed YAML, oversized files (>16 MiB) and unsupported field
+shapes are reported as warnings or typed errors; hostile values cannot abort
+the whole import unless the YAML itself is unparseable.
 
 ## Deploy
 

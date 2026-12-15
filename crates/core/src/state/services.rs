@@ -93,6 +93,37 @@ impl Store {
         tx.commit().map_err(sql_error)
     }
 
+    /// Adds one global service block without touching existing rows; returns
+    /// `false` when the service is already enabled. Used by configuration
+    /// imports, which merge instead of replacing the current set.
+    pub fn add_service_block(
+        &self,
+        service_id: &str,
+        schedule: Option<ServiceSchedule>,
+    ) -> Result<bool> {
+        if crate::services::find(service_id).is_none() {
+            return Err(Error::Config(format!("unknown service `{service_id}`")));
+        }
+        if let Some(schedule) = &schedule {
+            validate_schedule(schedule)?;
+        }
+        let schedule = normalize(schedule).unwrap_or(ALWAYS_ON);
+        let conn = self.conn();
+        let changed = conn
+            .execute(
+                "INSERT OR IGNORE INTO service_blocks \
+                 (service_id, days_mask, start_minute, end_minute) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    service_id,
+                    i64::from(schedule.days_mask),
+                    i64::from(schedule.start_minute),
+                    i64::from(schedule.end_minute)
+                ],
+            )
+            .map_err(sql_error)?;
+        Ok(changed > 0)
+    }
+
     /// Enabled clients with `services_override = 1`, keyed by IP. Clients with
     /// an empty override still appear so they do not inherit the global set.
     pub fn client_service_overrides(&self) -> Result<HashMap<IpAddr, HashSet<String>>> {
