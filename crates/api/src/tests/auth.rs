@@ -85,6 +85,25 @@ async fn every_api_route_requires_token() {
     let app = protected_app(Some("s3cret"));
     let cases = [
         (Method::GET, "/api/status", None),
+        (Method::GET, "/api/dns", None),
+        (
+            Method::PUT,
+            "/api/dns",
+            Some(json!({
+                "upstreams": ["udp://1.1.1.1:53"],
+                "loadBalance": "sequential",
+                "fallbackUpstreams": [],
+                "perDomainUpstreams": [],
+                "privateReverseServers": [],
+                "cache": { "enabled": true, "capacity": 10000, "minTtl": 0, "maxTtl": 0 },
+                "enableIpv6": true,
+                "allowedClients": [],
+                "disallowedClients": [],
+                "disallowedDomains": [],
+                "rateLimit": { "enabled": false, "requestsPerSecond": 100, "burst": 200 },
+                "rebindingProtection": { "enabled": false, "allowedDomains": [] }
+            })),
+        ),
         (Method::GET, "/api/update", None),
         (Method::GET, "/api/devices", None),
         (

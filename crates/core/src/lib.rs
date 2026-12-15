@@ -10,6 +10,7 @@ mod backend;
 mod cache;
 pub mod config;
 mod devices;
+mod dns_settings;
 mod endpoint;
 pub mod error;
 mod filter;

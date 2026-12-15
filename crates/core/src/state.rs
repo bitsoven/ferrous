@@ -12,6 +12,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 
 mod clients;
 mod devices;
+mod dns;
 mod services;
 
 pub use devices::DeviceMeta;
@@ -107,6 +108,7 @@ impl Store {
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL;{SCHEMA}"))
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
+        dns::migrate(&conn).map_err(sql_error)?;
         services::migrate(&conn).map_err(sql_error)?;
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;

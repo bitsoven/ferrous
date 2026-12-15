@@ -11,6 +11,7 @@ use tracing::info;
 
 use crate::cache::Cache;
 use crate::config::Config;
+use crate::dns_settings::SharedDns;
 use crate::error::{Error, Result};
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -180,6 +181,7 @@ pub(crate) fn start_api(
     cache: Arc<Mutex<Cache>>,
     guardian: Arc<Guardian>,
     wireguard: Arc<WireguardManager>,
+    dns: SharedDns,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -222,6 +224,7 @@ pub(crate) fn start_api(
             alert_webhook_configured: config.alert_webhook.is_some(),
             wireguard,
             devices,
+            dns,
         },
     )?);
     let api_config = ferrous_api::ApiConfig {

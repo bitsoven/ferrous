@@ -103,6 +103,28 @@ fn block_answers(query: &LowerQuery) -> Vec<Record> {
     }
 }
 
+/// Empty NOERROR (NODATA) answer used for AAAA when IPv6 is disabled.
+pub(crate) async fn send_nodata<R: ResponseHandler>(
+    request: &Request,
+    response_handle: &mut R,
+) -> ResponseInfo {
+    let mut metadata = Metadata::response_from_request(&request.metadata);
+    metadata.recursion_available = true;
+    metadata.response_code = ResponseCode::NoError;
+
+    let empty: &[Record] = &[];
+    let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref())
+        .build(metadata, empty, empty, empty, empty);
+
+    match response_handle.send_response(response).await {
+        Ok(info) => info,
+        Err(err) => {
+            error!(error = %err, "failed to send nodata response");
+            serv_failed(request)
+        }
+    }
+}
+
 pub(crate) async fn reply<R: ResponseHandler>(
     request: &Request,
     code: ResponseCode,

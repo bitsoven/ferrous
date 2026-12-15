@@ -1,6 +1,7 @@
 mod auth;
 mod clients;
 mod devices;
+mod dns;
 mod error;
 mod fake;
 mod guardian;

@@ -32,6 +32,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_millis(500);
 
 /// DNS-over-TLS client (RFC 7858), one fresh TLS connection per query.
+#[derive(Clone)]
 pub(crate) struct DotClient {
     /// Built once in `system()`; the error arm only trips if the bundled ring
     /// provider has no usable TLS 1.2/1.3 suites.

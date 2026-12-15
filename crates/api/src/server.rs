@@ -6,7 +6,7 @@ use axum::{
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::{Backend, auth::require_auth, guardian, handlers, session, wireguard};
+use crate::{Backend, auth::require_auth, dns, guardian, handlers, session, wireguard};
 
 /// HTTP API configuration.
 // No `Debug` derive: `token` is a secret and must not be formatted into logs.
@@ -57,6 +57,7 @@ pub fn router(backend: Arc<dyn Backend>, config: ApiConfig) -> Router {
 fn api_routes() -> Router<AppState> {
     Router::new()
         .route("/api/status", get(handlers::get_status))
+        .route("/api/dns", get(dns::get_dns).put(dns::put_dns))
         .route("/api/update", get(handlers::get_update))
         .route("/api/devices", get(handlers::get_devices))
         .route("/api/devices/{key}", patch(handlers::patch_device))

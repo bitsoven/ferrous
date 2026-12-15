@@ -6,31 +6,33 @@
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use hickory_server::Server;
 use hickory_server::net::runtime::Time;
 use hickory_server::proto::op::{Message, ResponseCode};
-use hickory_server::proto::rr::{DNSClass, RecordType};
+use hickory_server::proto::rr::RecordType;
 use hickory_server::server::{Request, RequestHandler, ResponseHandler, ResponseInfo};
 use tracing::warn;
 
 use crate::cache::{Cache, Key};
 use crate::config::Config;
-use crate::endpoint::Upstream;
+use crate::dns_settings::{self, SharedDns, runtime};
 use crate::error::{Error, Result};
 use crate::filter::{Filter, Outcome};
 use crate::guardian::Guardian;
 use crate::listeners;
 use crate::lists;
 use crate::querylog::{Entry as LogEntry, QueryLog};
-use crate::reply::{reply, send_blocked, send_relayed};
+use crate::reply::{reply, send_blocked, send_nodata, send_relayed};
 use crate::state::Store;
-use crate::upstream;
-use crate::upstream_https;
 use crate::upstream_tls::DotClient;
 use crate::wg_bridge::SharedForwarder;
+use query::{LogFields, QueryMeta, query_meta, unix_now};
+
+mod forward;
+mod query;
 
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
 /// signal handling so the same entry point serves both the binary and tests.
@@ -40,7 +42,14 @@ where
 {
     let store = Arc::new(Store::open(config.state_db.as_deref())?);
     let filter = lists::start(&config, Arc::clone(&store)).await?;
-    let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
+    let dns = dns_settings::load_or_seed(&store, &config)?;
+    let cache = Arc::new(Mutex::new(Cache::with_policy(
+        dns.cache.enabled,
+        dns.cache.capacity,
+        dns.cache.min_ttl,
+        dns.cache.max_ttl,
+    )));
+    let shared_dns = dns_settings::shared(&dns)?;
     let query_log = listeners::start_query_log(&config)?;
     let guardian = Arc::new(Guardian::new(
         Arc::clone(&store),
@@ -57,7 +66,7 @@ where
         None => Vec::new(),
     };
     let forwarder = Arc::new(Forwarder {
-        upstreams: config.upstream.clone(),
+        dns: shared_dns.clone(),
         dot: DotClient::with_extra_roots(extra_roots),
         http: upstream_http_client(config.upstream_ca_cert.as_deref())?,
         filter: filter.clone(),
@@ -76,6 +85,7 @@ where
         Arc::clone(&cache),
         Arc::clone(&guardian),
         Arc::clone(&wireguard),
+        shared_dns,
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
 
@@ -135,112 +145,13 @@ fn upstream_http_client(ca: Option<&Path>) -> Result<reqwest::Client> {
 }
 
 pub(crate) struct Forwarder {
-    upstreams: Vec<Upstream>,
+    dns: SharedDns,
     dot: DotClient,
     http: reqwest::Client,
     filter: Filter,
     guardian: Arc<Guardian>,
     cache: Arc<Mutex<Cache>>,
     query_log: Option<Arc<QueryLog>>,
-}
-
-/// What the query log records about a decision.
-#[derive(Debug, Default)]
-struct LogFields {
-    blocked: bool,
-    category: Option<String>,
-    reason: Option<String>,
-}
-
-impl LogFields {
-    fn forwarded(category: Option<String>) -> Self {
-        Self {
-            blocked: false,
-            category,
-            reason: None,
-        }
-    }
-
-    fn blocked(reason: String, category: Option<String>) -> Self {
-        Self {
-            blocked: true,
-            category,
-            reason: Some(reason),
-        }
-    }
-}
-
-/// One question's cache key and identity, when the request has exactly one IN
-/// question. Anything else skips cache, filtering by name and logging.
-struct QueryMeta {
-    name: String,
-    qtype: RecordType,
-    key: Key,
-}
-
-fn query_meta(request: &Request) -> Option<QueryMeta> {
-    let queries = request.queries.queries();
-    if queries.len() != 1 {
-        return None;
-    }
-    let query = &queries[0];
-    if query.query_class() != DNSClass::IN {
-        return None;
-    }
-
-    let name = query
-        .name()
-        .to_string()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    let qtype = query.query_type();
-    let dnssec_ok = request
-        .edns
-        .as_ref()
-        .is_some_and(|edns| edns.flags().dnssec_ok);
-    let key = Key::from_request_parts(
-        &name,
-        u16::from(qtype),
-        dnssec_ok,
-        request.metadata.checking_disabled,
-    );
-
-    Some(QueryMeta { name, qtype, key })
-}
-
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-impl Forwarder {
-    /// Asks each upstream in order; the first answer wins.
-    async fn resolve(&self, request: &Request) -> Result<Message> {
-        let query = request.as_slice();
-        let mut last_error = None;
-
-        for upstream_spec in &self.upstreams {
-            let attempt = match upstream_spec {
-                Upstream::Udp(addr) => upstream::exchange(*addr, query).await,
-                Upstream::Tls { addr, server_name } => {
-                    self.dot.exchange(*addr, server_name, query).await
-                }
-                Upstream::Https { url } => upstream_https::exchange(&self.http, url, query).await,
-            };
-            match attempt {
-                Ok(message) => return Ok(message),
-                Err(err) => {
-                    warn!(upstream = %upstream_spec, error = %err, "upstream attempt failed");
-                    last_error = Some(err);
-                }
-            }
-        }
-
-        // Config validation rejects an empty upstream list, so this is only
-        // reachable if every upstream failed.
-        Err(last_error.unwrap_or_else(|| Error::Config("`upstream` must not be empty".into())))
-    }
 }
 
 #[async_trait]
@@ -274,8 +185,10 @@ impl RequestHandler for Forwarder {
 }
 
 impl Forwarder {
-    /// Pause, then lists, then quota, then cache/upstream. Every block decision
-    /// deliberately precedes the cache so a changed policy applies immediately.
+    /// Policy order: pause, client access, rate limit, disallowed domains,
+    /// blocklists/services, then cache/upstream (plus IPv6-disabled NODATA and
+    /// rebinding protection). Every block decision deliberately precedes the
+    /// cache so a changed policy applies immediately.
     async fn answer<R: ResponseHandler>(
         &self,
         request: &Request,
@@ -292,18 +205,35 @@ impl Forwarder {
             );
         }
 
-        let Some(meta) = meta else {
+        let settings = runtime::current(&self.dns);
+        if !settings.permits_client(client) {
             return (
-                self.forward(request, response_handle, None).await,
-                LogFields::default(),
+                reply(request, ResponseCode::Refused, response_handle).await,
+                LogFields::blocked("access:client".to_string(), Some("access".to_string())),
             );
+        }
+        if !settings.allows_rate(client, Instant::now()) {
+            return (
+                reply(request, ResponseCode::Refused, response_handle).await,
+                LogFields::blocked("rate:limited".to_string(), Some("rate".to_string())),
+            );
+        }
+
+        let Some(meta) = meta else {
+            return self.forward(request, response_handle, None).await;
         };
 
+        if settings.disallows_domain(&meta.name) {
+            return (
+                reply(request, ResponseCode::Refused, response_handle).await,
+                LogFields::blocked("access:domain".to_string(), Some("access".to_string())),
+            );
+        }
+
         match self.filter.evaluate(client, &meta.name) {
-            Outcome::Allowed | Outcome::Unlisted => (
-                self.forward(request, response_handle, Some(meta)).await,
-                LogFields::default(),
-            ),
+            Outcome::Allowed | Outcome::Unlisted => {
+                self.forward(request, response_handle, Some(meta)).await
+            }
             Outcome::Blocked { category } => {
                 if let Some(alert) =
                     self.guardian
@@ -328,10 +258,12 @@ impl Forwarder {
                         LogFields::blocked(reason, Some(category)),
                     )
                 } else {
-                    (
-                        self.forward(request, response_handle, Some(meta)).await,
-                        LogFields::forwarded(Some(category)),
-                    )
+                    let (info, mut fields) =
+                        self.forward(request, response_handle, Some(meta)).await;
+                    if !fields.blocked && fields.category.is_none() {
+                        fields.category = Some(category);
+                    }
+                    (info, fields)
                 }
             }
         }
@@ -344,26 +276,62 @@ impl Forwarder {
         request: &Request,
         response_handle: &mut R,
         meta: Option<&QueryMeta>,
-    ) -> ResponseInfo {
-        if let Some(meta) = meta
-            && let Some(mut cached) = self.cache_lookup(&meta.key)
-        {
-            cached.metadata.id = request.metadata.id;
-            return send_relayed(request, cached, response_handle).await;
+    ) -> (ResponseInfo, LogFields) {
+        let settings = runtime::current(&self.dns);
+        if let Some(meta) = meta {
+            if meta.qtype == RecordType::AAAA && !settings.enable_ipv6() {
+                return (
+                    send_nodata(request, response_handle).await,
+                    LogFields::default(),
+                );
+            }
+            if let Some(mut cached) = self.cache_lookup(&meta.key) {
+                if settings.rebinding_blocks(&meta.name, &cached) {
+                    return self.refuse_rebinding(request, response_handle).await;
+                }
+                cached.metadata.id = request.metadata.id;
+                return (
+                    send_relayed(request, cached, response_handle).await,
+                    LogFields::default(),
+                );
+            }
         }
 
-        match self.resolve(request).await {
-            Ok(message) => {
+        match self.resolve(request, meta).await {
+            Ok(mut message) => {
                 if let Some(meta) = meta {
-                    self.cache_store(&meta.key, &message);
+                    if settings.rebinding_blocks(&meta.name, &message) {
+                        return self.refuse_rebinding(request, response_handle).await;
+                    }
+                    self.cache_store(&meta.key, &mut message);
                 }
-                send_relayed(request, message, response_handle).await
+                (
+                    send_relayed(request, message, response_handle).await,
+                    LogFields::default(),
+                )
             }
             Err(err) => {
                 warn!(src = %request.src(), error = %err, "forwarding failed, answering servfail");
-                reply(request, ResponseCode::ServFail, response_handle).await
+                (
+                    reply(request, ResponseCode::ServFail, response_handle).await,
+                    LogFields::default(),
+                )
             }
         }
+    }
+
+    async fn refuse_rebinding<R: ResponseHandler>(
+        &self,
+        request: &Request,
+        response_handle: &mut R,
+    ) -> (ResponseInfo, LogFields) {
+        (
+            reply(request, ResponseCode::Refused, response_handle).await,
+            LogFields::blocked(
+                "rebinding:private".to_string(),
+                Some("rebinding".to_string()),
+            ),
+        )
     }
 
     fn cache_lookup(&self, key: &Key) -> Option<Message> {
@@ -374,11 +342,12 @@ impl Forwarder {
         cache.get(key, Instant::now())
     }
 
-    fn cache_store(&self, key: &Key, message: &Message) {
+    fn cache_store(&self, key: &Key, message: &mut Message) {
         let mut cache = self
             .cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.clamp_message_ttls(message);
         let _ = cache.insert(key.clone(), message, Instant::now());
     }
 }
