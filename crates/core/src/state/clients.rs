@@ -12,23 +12,34 @@ impl Store {
     // ----------------------------------------------------------- clients ----
 
     pub fn clients(&self) -> Result<Vec<ClientRow>> {
-        let base: Vec<(i64, String, String, bool, bool, bool)> = {
+        struct ClientBase {
+            id: i64,
+            name: String,
+            ip_text: String,
+            enabled: bool,
+            paused: bool,
+            paused_until: Option<i64>,
+            services_override: bool,
+        }
+
+        let base: Vec<ClientBase> = {
             let conn = self.conn();
             let mut statement = conn
                 .prepare(
-                    "SELECT id, name, ip, enabled, paused, services_override FROM clients ORDER BY id",
+                    "SELECT id, name, ip, enabled, paused, paused_until, services_override FROM clients ORDER BY id",
                 )
                 .map_err(sql_error)?;
             statement
                 .query_map([], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get::<_, i64>(3)? != 0,
-                        row.get::<_, i64>(4)? != 0,
-                        row.get::<_, i64>(5)? != 0,
-                    ))
+                    Ok(ClientBase {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        ip_text: row.get(2)?,
+                        enabled: row.get::<_, i64>(3)? != 0,
+                        paused: row.get::<_, i64>(4)? != 0,
+                        paused_until: row.get(5)?,
+                        services_override: row.get::<_, i64>(6)? != 0,
+                    })
                 })
                 .map_err(sql_error)?
                 .collect::<std::result::Result<Vec<_>, _>>()
@@ -36,7 +47,16 @@ impl Store {
         };
 
         base.into_iter()
-            .map(|(id, name, ip_text, enabled, paused, services_override)| {
+            .map(|base| {
+                let ClientBase {
+                    id,
+                    name,
+                    ip_text,
+                    enabled,
+                    paused,
+                    paused_until,
+                    services_override,
+                } = base;
                 let ip = ip_text
                     .parse::<IpAddr>()
                     .map_err(|_| Error::State(format!("client {id} has invalid IP `{ip_text}`")))?;
@@ -51,6 +71,7 @@ impl Store {
                     ip,
                     enabled,
                     paused,
+                    paused_until,
                     list_ids: self.client_list_ids(id)?,
                     services_override,
                     service_ids,
@@ -98,10 +119,27 @@ impl Store {
         )
     }
 
+    /// Indefinite pause (`true`) or resume (`false`); both clear any timer.
     pub fn set_client_paused(&self, id: i64, paused: bool) -> Result<()> {
         self.execute(
-            "UPDATE clients SET paused = ?2 WHERE id = ?1",
+            "UPDATE clients SET paused = ?2, paused_until = NULL WHERE id = ?1",
             params![id, paused],
+        )
+    }
+
+    /// Pauses until `until` (unix seconds); the pause lifts automatically once
+    /// the timestamp has passed.
+    pub fn pause_client_until(&self, id: i64, until: i64) -> Result<()> {
+        self.execute(
+            "UPDATE clients SET paused = 1, paused_until = ?2 WHERE id = ?1",
+            params![id, until],
+        )
+    }
+
+    pub fn resume_client(&self, id: i64) -> Result<()> {
+        self.execute(
+            "UPDATE clients SET paused = 0, paused_until = NULL WHERE id = ?1",
+            params![id],
         )
     }
 

@@ -6,7 +6,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -78,7 +78,18 @@ impl QueryLog {
     /// Opens/creates the DB, applies retention immediately, and spawns a
     /// background writer thread. `retention_days` must be 1..=365; 0 or larger
     /// is Invalid (bounded retention is mandatory, privacy policy).
+    #[cfg(test)]
     pub fn start(path: impl AsRef<Path>, retention_days: u32) -> Result<QueryLog, QueryLogError> {
+        Self::start_shared(path, Arc::new(AtomicU32::new(retention_days)))
+    }
+
+    /// Like `start`, but reads the retention window from a shared atomic on
+    /// every prune so API changes take effect without a restart.
+    pub fn start_shared(
+        path: impl AsRef<Path>,
+        retention: Arc<AtomicU32>,
+    ) -> Result<QueryLog, QueryLogError> {
+        let retention_days = retention.load(Ordering::Relaxed);
         if !(1..=MAX_RETENTION_DAYS).contains(&retention_days) {
             return Err(QueryLogError::Invalid(format!(
                 "retention_days must be 1..={MAX_RETENTION_DAYS}, got {retention_days}"
@@ -94,7 +105,7 @@ impl QueryLog {
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
         let writer = thread::Builder::new()
             .name("query-log-writer".into())
-            .spawn(move || writer_loop(rx, conn, retention_days))?;
+            .spawn(move || writer_loop(rx, conn, retention, retention_days))?;
 
         Ok(QueryLog {
             tx,
@@ -197,8 +208,14 @@ fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
     db_tx.commit()
 }
 
-fn writer_loop(mut rx: Receiver<Entry>, conn: Connection, retention_days: u32) {
+fn writer_loop(
+    mut rx: Receiver<Entry>,
+    conn: Connection,
+    retention: Arc<AtomicU32>,
+    initial_days: u32,
+) {
     let mut last_prune = Instant::now();
+    let mut last_days = initial_days;
     let mut batch = Vec::with_capacity(BATCH_LIMIT);
 
     loop {
@@ -220,176 +237,18 @@ fn writer_loop(mut rx: Receiver<Entry>, conn: Connection, retention_days: u32) {
             eprintln!("query log: write failed: {err}");
         }
 
-        if last_prune.elapsed() >= RETENTION_INTERVAL {
-            if let Err(err) = prune(&conn, retention_days) {
+        let days = retention
+            .load(Ordering::Relaxed)
+            .clamp(1, MAX_RETENTION_DAYS);
+        if days != last_days || last_prune.elapsed() >= RETENTION_INTERVAL {
+            if let Err(err) = prune(&conn, days) {
                 eprintln!("query log: retention failed: {err}");
             }
             last_prune = Instant::now();
+            last_days = days;
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::{Path, PathBuf};
-
-    fn temp_db(tag: &str) -> PathBuf {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.subsec_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir().join(format!(
-            "ferrous_querylog_{}_{tag}_{seq}_{nanos}.db",
-            std::process::id()
-        ))
-    }
-
-    fn clean(path: &Path) {
-        for suffix in ["", "-wal", "-shm"] {
-            let mut name = path.as_os_str().to_os_string();
-            name.push(suffix);
-            let _ = std::fs::remove_file(name);
-        }
-    }
-
-    fn sample(name: &str) -> Entry {
-        Entry {
-            ts_unix: now_unix(),
-            client: "192.0.2.53".into(),
-            name: name.into(),
-            qtype: 1,
-            rcode: 0,
-            blocked: false,
-            latency_us: 1234,
-            category: None,
-            reason: None,
-        }
-    }
-
-    fn read_all(path: &Path) -> Vec<Entry> {
-        let conn = Connection::open(path).unwrap();
-        let mut stmt = conn
-            .prepare(
-                "SELECT ts, client, name, qtype, rcode, blocked, latency_us, category, reason
-                 FROM queries ORDER BY id",
-            )
-            .unwrap();
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(Entry {
-                    ts_unix: row.get(0)?,
-                    client: row.get(1)?,
-                    name: row.get(2)?,
-                    qtype: row.get(3)?,
-                    rcode: row.get(4)?,
-                    blocked: row.get::<_, i64>(5)? != 0,
-                    latency_us: u64::try_from(row.get::<_, i64>(6)?).unwrap_or(u64::MAX),
-                    category: row.get(7)?,
-                    reason: row.get(8)?,
-                })
-            })
-            .unwrap();
-        rows.collect::<Result<Vec<_>, _>>().unwrap()
-    }
-
-    #[test]
-    fn persists_exact_entries() {
-        let path = temp_db("persist");
-        let mut blocked = sample("ads.example");
-        blocked.qtype = 28;
-        blocked.rcode = 3;
-        blocked.blocked = true;
-        blocked.latency_us = 77;
-
-        let entries = vec![
-            sample("example.com"),
-            blocked,
-            Entry {
-                ts_unix: now_unix() - 60,
-                client: "2001:db8::1".into(),
-                name: "ipv6.example".into(),
-                qtype: 1,
-                rcode: 0,
-                blocked: false,
-                latency_us: 0,
-                category: None,
-                reason: None,
-            },
-        ];
-
-        let log = QueryLog::start(&path, 7).unwrap();
-        for entry in &entries {
-            log.log(entry.clone());
-        }
-        assert_eq!(log.dropped(), 0);
-        log.shutdown();
-
-        assert_eq!(read_all(&path), entries);
-        clean(&path);
-    }
-
-    #[test]
-    fn retention_removes_old_rows() {
-        let path = temp_db("retention");
-        let old = Entry {
-            ts_unix: now_unix() - 10 * SECONDS_PER_DAY,
-            client: "10.0.0.9".into(),
-            name: "old.example".into(),
-            qtype: 1,
-            rcode: 0,
-            blocked: false,
-            latency_us: 5,
-            category: None,
-            reason: None,
-        };
-        {
-            let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(SCHEMA).unwrap();
-            conn.execute(
-                "INSERT INTO queries(ts, client, name, qtype, rcode, blocked, latency_us)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    old.ts_unix,
-                    old.client,
-                    old.name,
-                    old.qtype,
-                    old.rcode,
-                    old.blocked,
-                    i64::try_from(old.latency_us).unwrap()
-                ],
-            )
-            .unwrap();
-        }
-
-        let fresh = sample("fresh.example");
-        let log = QueryLog::start(&path, 7).unwrap();
-        log.log(fresh.clone());
-        log.shutdown();
-
-        assert_eq!(read_all(&path), vec![fresh]);
-        clean(&path);
-    }
-
-    #[test]
-    fn rejects_out_of_range_retention() {
-        let path = temp_db("range");
-        assert!(matches!(
-            QueryLog::start(&path, 0),
-            Err(QueryLogError::Invalid(_))
-        ));
-        assert!(matches!(
-            QueryLog::start(&path, 366),
-            Err(QueryLogError::Invalid(_))
-        ));
-        assert!(!path.exists());
-
-        for days in [1, 365] {
-            let log = QueryLog::start(&path, days).unwrap();
-            log.shutdown();
-            clean(&path);
-        }
-    }
-}
+mod tests;

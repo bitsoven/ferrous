@@ -21,6 +21,7 @@ mod lists;
 mod logquery;
 mod migrate;
 mod querylog;
+mod querylog_settings;
 mod reply;
 mod server;
 mod services;

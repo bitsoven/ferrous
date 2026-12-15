@@ -26,6 +26,7 @@ pub(super) fn seed_client() -> ClientView {
         enabled: true,
         list_ids: vec![1],
         paused: false,
+        paused_until_unix: None,
         services_override: false,
         service_ids: Vec::new(),
         quotas: vec![QuotaView {

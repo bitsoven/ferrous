@@ -1,9 +1,17 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::{
-    ApiError, GuardianPatch, GuardianView, NewQuota, QuotaPatch, QuotaView, TimeRequestQuery,
-    TimeRequestView,
+    ApiError, ClientView, GuardianPatch, GuardianView, NewQuota, PauseRequest, QuotaPatch,
+    QuotaView, TimeRequestQuery, TimeRequestView, validate_pause_minutes,
 };
 
 use super::{FakeBackend, alloc_id};
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
 
 pub(super) fn get(backend: &FakeBackend) -> Result<GuardianView, ApiError> {
     Ok(backend.lock().guardian.clone())
@@ -12,7 +20,53 @@ pub(super) fn get(backend: &FakeBackend) -> Result<GuardianView, ApiError> {
 pub(super) fn set(backend: &FakeBackend, patch: GuardianPatch) -> Result<GuardianView, ApiError> {
     let mut state = backend.lock();
     state.guardian.household_paused = patch.household_paused;
+    state.guardian.household_paused_until_unix = None;
     Ok(state.guardian.clone())
+}
+
+pub(super) fn pause(backend: &FakeBackend, pause: PauseRequest) -> Result<GuardianView, ApiError> {
+    validate_pause_minutes(pause.minutes)?;
+    let mut state = backend.lock();
+    state.guardian.household_paused = true;
+    state.guardian.household_paused_until_unix = Some(unix_now() + i64::from(pause.minutes) * 60);
+    Ok(state.guardian.clone())
+}
+
+pub(super) fn resume(backend: &FakeBackend) -> Result<GuardianView, ApiError> {
+    let mut state = backend.lock();
+    state.guardian.household_paused = false;
+    state.guardian.household_paused_until_unix = None;
+    Ok(state.guardian.clone())
+}
+
+pub(super) fn pause_client(
+    backend: &FakeBackend,
+    id: i64,
+    pause: PauseRequest,
+) -> Result<ClientView, ApiError> {
+    validate_pause_minutes(pause.minutes)?;
+    let mut state = backend.lock();
+    let until = unix_now() + i64::from(pause.minutes) * 60;
+    let client = state
+        .clients
+        .iter_mut()
+        .find(|client| client.id == id)
+        .ok_or(ApiError::NotFound)?;
+    client.paused = true;
+    client.paused_until_unix = Some(until);
+    Ok(client.clone())
+}
+
+pub(super) fn resume_client(backend: &FakeBackend, id: i64) -> Result<ClientView, ApiError> {
+    let mut state = backend.lock();
+    let client = state
+        .clients
+        .iter_mut()
+        .find(|client| client.id == id)
+        .ok_or(ApiError::NotFound)?;
+    client.paused = false;
+    client.paused_until_unix = None;
+    Ok(client.clone())
 }
 
 pub(super) fn add_quota(

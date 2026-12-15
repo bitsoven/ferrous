@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -112,15 +113,18 @@ pub(crate) fn finish(cache: &Mutex<Cache>, query_log: Option<Arc<QueryLog>>) {
     }
 }
 
-pub(crate) fn start_query_log(config: &Config) -> Result<Option<Arc<QueryLog>>> {
+pub(crate) fn start_query_log(
+    config: &Config,
+    retention: Arc<AtomicU32>,
+) -> Result<Option<Arc<QueryLog>>> {
     let Some(path) = &config.query_log else {
         return Ok(None);
     };
-    let log = QueryLog::start(path, config.query_log_retention_days)
+    let log = QueryLog::start_shared(path, Arc::clone(&retention))
         .map_err(|err| Error::QueryLog(err.to_string()))?;
     info!(
         path = %path.display(),
-        retention_days = config.query_log_retention_days,
+        retention_days = retention.load(std::sync::atomic::Ordering::Relaxed),
         "query log enabled"
     );
     Ok(Some(Arc::new(log)))
@@ -180,6 +184,7 @@ pub(crate) fn start_api(
     cache: Arc<Mutex<Cache>>,
     guardian: Arc<Guardian>,
     wireguard: Arc<WireguardManager>,
+    querylog_retention: Arc<AtomicU32>,
 ) -> Result<Option<AdminApi>> {
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -222,6 +227,7 @@ pub(crate) fn start_api(
             alert_webhook_configured: config.alert_webhook.is_some(),
             wireguard,
             devices,
+            querylog_retention,
         },
     )?);
     let api_config = ferrous_api::ApiConfig {

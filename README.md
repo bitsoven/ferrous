@@ -142,7 +142,20 @@ UI/API). Delete the cache directory to force a cold load.
 
 The query log is off until `query_log = "/path/queries.db"` is set; inspect it
 with `sqlite3 queries.db 'select ts,name,blocked from queries order by id desc
-limit 20'`. Blocked queries are logged with `blocked = 1`.
+limit 20'`. Blocked queries are logged with `blocked = 1`. Retention defaults to
+`query_log_retention_days` (1..=365 days; there is no unbounded mode) on first
+run, then persists in the state database and can be changed live with
+`GET`/`PUT /api/querylog/settings` (`{ "retentionDays": 7,
+"anonymizeClients": false }`). Pruning runs hourly and whenever the retention
+setting changes; shortened retention removes older rows on the next write. With
+`anonymizeClients` on, query-log clients and stats top-client keys are masked on
+read (IPv4 last octet zeroed, e.g. `192.168.1.42` -> `192.168.1.0`; IPv6 keeps
+its /64, e.g. `2001:db8:1:2:3:4:5:6` -> `2001:db8:1:2::`; unparsable values
+become `unknown`). `GET /api/querylog` also accepts `q=<text>` (trimmed, up to
+200 characters) for a case-insensitive substring match on domain, client IP or
+reason; `%` and `_` are matched literally. `GET /api/stats?days=N` returns
+`days`, `topBlocked`, `topQueried` (most queried domains, blocked or not) and
+`topClients` (all queries; keys are masked when anonymization is on).
 
 The Devices tab builds its inventory passively, so on a Linux host the Pi must
 share the LAN's broadcast domain with the devices for ARP/NDP MAC addresses to
@@ -202,8 +215,17 @@ automation; the UI uses the session cookie and never stores the token.
 
 Guardian Mode lives in the same UI: the Guardian tab has the household pause
 switch, alert info and pending time requests; per-client pause toggles and
-quotas are on the Clients tab. Quotas need `query_log` enabled (usage is derived
-from query timestamps). Devices can ask for more time at
+quotas are on the Clients tab. Pauses are indefinite through
+`PATCH /api/guardian { "householdPaused": true|false }` and
+`PATCH /api/clients/{id} { "paused": true|false }`, which clear any timer.
+Timed pauses use `POST /api/guardian/pause` or
+`POST /api/clients/{id}/pause` with `{ "minutes": N }` (integer 1..=10080), and
+`DELETE` on the same path resumes immediately; both return the updated
+`GuardianView`/`ClientView`, whose `householdPausedUntilUnix`/`pausedUntilUnix`
+is the expiry Unix timestamp (`null` for indefinite pauses or while inactive).
+An expired timer stops blocking automatically without a restart and reports
+`paused: false` with a `null` expiry. Quotas need `query_log` enabled (usage is
+derived from query timestamps). Devices can ask for more time at
 `http://<ferrous>:5301/request.html`; approved minutes raise that day's budget.
 Attempt alerts and time-request notifications are POSTed as JSON to
 `alert_webhook` when configured.

@@ -41,7 +41,11 @@ where
     let store = Arc::new(Store::open(config.state_db.as_deref())?);
     let filter = lists::start(&config, Arc::clone(&store)).await?;
     let cache = Arc::new(Mutex::new(Cache::new(config.cache_capacity)));
-    let query_log = listeners::start_query_log(&config)?;
+    let querylog_settings = store.querylog_settings(config.query_log_retention_days)?;
+    let querylog_retention = Arc::new(std::sync::atomic::AtomicU32::new(
+        querylog_settings.retention_days,
+    ));
+    let query_log = listeners::start_query_log(&config, Arc::clone(&querylog_retention))?;
     let guardian = Arc::new(Guardian::new(
         Arc::clone(&store),
         config
@@ -76,6 +80,7 @@ where
         Arc::clone(&cache),
         Arc::clone(&guardian),
         Arc::clone(&wireguard),
+        querylog_retention,
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));
 

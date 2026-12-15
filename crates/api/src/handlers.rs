@@ -12,9 +12,10 @@ use crate::{
     ApiError,
     dto::{
         ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView, ListPatch,
-        ListView, NewClient, NewList, QueryLogPage, QueryLogQuery, ServiceView, ServicesUpdate,
-        StatsQuery, StatsView, StatusView, UpdateView,
+        ListView, NewClient, NewList, QueryLogPage, QueryLogQuery, QueryLogSettings, ServiceView,
+        ServicesUpdate, StatsQuery, StatsView, StatusView, UpdateView,
     },
+    rules::{normalize_search, validate_query_log_settings},
     server::AppState,
 };
 
@@ -169,8 +170,24 @@ pub(crate) async fn get_querylog(
         offset: Some(query.offset.unwrap_or_default()),
         blocked: query.blocked,
         client: query.client,
+        q: normalize_search(query.q)?,
     };
     Ok(Json(state.backend.query_log(query).await?))
+}
+
+pub(crate) async fn get_querylog_settings(
+    State(state): State<AppState>,
+) -> Result<Json<QueryLogSettings>, ApiError> {
+    Ok(Json(state.backend.query_log_settings().await?))
+}
+
+pub(crate) async fn put_querylog_settings(
+    State(state): State<AppState>,
+    payload: Result<Json<QueryLogSettings>, JsonRejection>,
+) -> Result<Json<QueryLogSettings>, ApiError> {
+    let Json(settings) = payload.map_err(invalid)?;
+    validate_query_log_settings(&settings)?;
+    Ok(Json(state.backend.set_query_log_settings(settings).await?))
 }
 
 pub(crate) async fn get_stats(

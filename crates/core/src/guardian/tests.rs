@@ -274,6 +274,61 @@ fn pauses_are_enforced_household_first_and_reload_from_store() {
 }
 
 #[test]
+fn timed_pauses_expire_without_reload_and_keep_priority() {
+    let (store, path, client_id) = setup("timed-pause", 30, 127);
+    let guardian = guardian(Arc::clone(&store), &path);
+    let now = 1_700_000_000;
+
+    // Per-client timer: active before expiry, gone at and after expiry.
+    store
+        .pause_client_until(client_id, now + 60)
+        .expect("timed client pause");
+    guardian.reload().expect("reload");
+    assert_eq!(guardian.pause_reason_at(ip(), now), Some("paused"));
+    assert_eq!(guardian.pause_reason_at(ip(), now + 59), Some("paused"));
+    assert_eq!(guardian.pause_reason_at(ip(), now + 60), None);
+    assert_eq!(guardian.pause_reason_at(ip(), now + 3_600), None);
+
+    // Household timer trumps the per-client timer and expires on its own.
+    store
+        .set_household_paused_until(now + 120)
+        .expect("timed household pause");
+    guardian.reload().expect("reload");
+    assert_eq!(
+        guardian.pause_reason_at(ip(), now),
+        Some("household_paused")
+    );
+    assert_eq!(
+        guardian.pause_reason_at("192.0.2.99".parse().expect("ip"), now),
+        Some("household_paused")
+    );
+    assert_eq!(guardian.pause_reason_at(ip(), now + 121), None);
+
+    // Reloading cleared timers keeps the pause indefinite.
+    store
+        .set_client_paused(client_id, true)
+        .expect("indefinite");
+    store.set_household_paused(true).expect("indefinite");
+    guardian.reload().expect("reload");
+    assert_eq!(
+        guardian.pause_reason_at(ip(), i64::MAX / 2),
+        Some("household_paused")
+    );
+    store.set_household_paused(false).expect("resume");
+    guardian.reload().expect("reload");
+    assert_eq!(
+        guardian.pause_reason_at(ip(), i64::MAX / 2),
+        Some("paused"),
+        "indefinite client pause never expires"
+    );
+    store.set_client_paused(client_id, false).expect("resume");
+    guardian.reload().expect("reload");
+    assert_eq!(guardian.pause_reason_at(ip(), now), None);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn alert_payloads_only_for_configured_categories_with_a_webhook() {
     let (store, path, _) = setup("alert", 30, 127);
     let with_hook = Guardian::new(

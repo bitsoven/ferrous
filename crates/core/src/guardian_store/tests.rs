@@ -112,10 +112,53 @@ fn quota_crud_validates_and_conflicts() {
 fn household_pause_is_a_persisted_setting() {
     let store = store();
     assert!(!store.household_paused().expect("default"));
+    assert_eq!(store.household_paused_until().expect("no timer"), None);
     store.set_household_paused(true).expect("pause");
     assert!(store.household_paused().expect("paused"));
+    store.set_household_paused_until(2_000).expect("timed");
+    assert!(store.household_paused().expect("timed paused"));
+    assert_eq!(store.household_paused_until().expect("until"), Some(2_000));
+    // Indefinite pause clears the timer; resume clears both.
+    store.set_household_paused(true).expect("indefinite");
+    assert_eq!(store.household_paused_until().expect("cleared"), None);
+    store
+        .set_household_paused_until(3_000)
+        .expect("timed again");
     store.set_household_paused(false).expect("resume");
     assert!(!store.household_paused().expect("resumed"));
+    assert_eq!(store.household_paused_until().expect("resumed"), None);
+}
+
+#[test]
+fn client_timed_pause_round_trips_and_clears() {
+    let store = store();
+    let (client_id, _) = client_with_list(&store);
+
+    store.pause_client_until(client_id, 2_000).expect("timed");
+    let row = store.client(client_id).expect("get").expect("row");
+    assert!(row.paused);
+    assert_eq!(row.paused_until, Some(2_000));
+
+    store
+        .set_client_paused(client_id, true)
+        .expect("indefinite");
+    let row = store.client(client_id).expect("get").expect("row");
+    assert!(row.paused);
+    assert_eq!(row.paused_until, None);
+
+    store
+        .pause_client_until(client_id, 3_000)
+        .expect("timed again");
+    store.resume_client(client_id).expect("resume");
+    let row = store.client(client_id).expect("get").expect("row");
+    assert!(!row.paused);
+    assert_eq!(row.paused_until, None);
+
+    assert!(matches!(
+        store.pause_client_until(9999, 4_000),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(store.resume_client(9999), Err(Error::NotFound)));
 }
 
 #[test]
@@ -218,7 +261,15 @@ fn opening_an_old_database_adds_the_new_columns() {
     assert_eq!(list.action, "block");
     let client = &store.clients().expect("clients")[0];
     assert!(!client.paused);
+    assert_eq!(client.paused_until, None);
     assert!(!store.household_paused().expect("setting"));
+    assert_eq!(
+        store.querylog_settings(7).expect("querylog settings"),
+        crate::querylog_settings::QueryLogSettings {
+            retention_days: 7,
+            anonymize_clients: false,
+        }
+    );
 
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(path.with_extension("db-wal"));

@@ -3,10 +3,10 @@ use async_trait::async_trait;
 use crate::{
     ApiError, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
     GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
-    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    NewWireguardPeer, PauseRequest, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch,
+    QuotaView, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView,
+    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
+    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -33,9 +33,18 @@ pub trait Backend: Send + Sync + 'static {
     async fn patch_client(&self, id: i64, patch: ClientPatch) -> Result<ClientView, ApiError>;
     async fn delete_client(&self, id: i64) -> Result<(), ApiError>;
     async fn query_log(&self, query: QueryLogQuery) -> Result<QueryLogPage, ApiError>;
+    async fn query_log_settings(&self) -> Result<QueryLogSettings, ApiError>;
+    async fn set_query_log_settings(
+        &self,
+        settings: QueryLogSettings,
+    ) -> Result<QueryLogSettings, ApiError>;
     async fn stats(&self, query: StatsQuery) -> Result<StatsView, ApiError>;
     async fn guardian(&self) -> Result<GuardianView, ApiError>;
     async fn set_guardian(&self, patch: GuardianPatch) -> Result<GuardianView, ApiError>;
+    async fn pause_guardian(&self, pause: PauseRequest) -> Result<GuardianView, ApiError>;
+    async fn resume_guardian(&self) -> Result<GuardianView, ApiError>;
+    async fn pause_client(&self, id: i64, pause: PauseRequest) -> Result<ClientView, ApiError>;
+    async fn resume_client(&self, id: i64) -> Result<ClientView, ApiError>;
     async fn add_quota(&self, client_id: i64, new: NewQuota) -> Result<QuotaView, ApiError>;
     async fn patch_quota(&self, id: i64, patch: QuotaPatch) -> Result<QuotaView, ApiError>;
     async fn delete_quota(&self, id: i64) -> Result<(), ApiError>;

@@ -91,9 +91,149 @@ async fn stats_returns_view_with_default_days() {
         json!([{ "key": "ads.example.com", "count": 7 }])
     );
     assert_eq!(
+        body["topQueried"],
+        json!([
+            { "key": "ads.example.com", "count": 7 },
+            { "key": "example.org", "count": 3 }
+        ])
+    );
+    assert_eq!(
         body["topClients"],
         json!([{ "key": "192.168.1.10", "count": 9 }])
     );
+}
+
+#[tokio::test]
+async fn querylog_search_is_trimmed_passed_and_filters_case_insensitively() {
+    let (backend, app) = test_app();
+
+    let (status, body) = call(&app, Method::GET, "/api/querylog?q=%20ADS.Example%20", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let last = backend.snapshot().last_query_log.expect("query recorded");
+    assert_eq!(last.q.as_deref(), Some("ADS.Example"));
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["entries"][0]["name"], "ads.example.com");
+
+    // Client IP and reason are searchable too.
+    let (status, body) = call(&app, Method::GET, "/api/querylog?q=192.168.1.11", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["entries"][0]["name"], "example.org");
+
+    let (status, body) = call(&app, Method::GET, "/api/querylog?q=BLOCKLIST", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["entries"][0]["name"], "ads.example.com");
+
+    // Blank search means no filter.
+    let (status, body) = call(&app, Method::GET, "/api/querylog?q=%20%20", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let last = backend.snapshot().last_query_log.expect("query recorded");
+    assert_eq!(last.q, None);
+    assert_eq!(body["total"], 2);
+
+    // Bound on search length.
+    let too_long = "a".repeat(201);
+    let (status, response) = call(
+        &app,
+        Method::GET,
+        &format!("/api/querylog?q={too_long}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let error = response["error"].as_str().expect("error string");
+    assert!(error.starts_with("invalid: "), "unexpected error: {error}");
+
+    let max_len = "a".repeat(200);
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        &format!("/api/querylog?q={max_len}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn querylog_settings_default_and_update_roundtrip() {
+    let (_backend, app) = test_app();
+
+    let (status, body) = call(&app, Method::GET, "/api/querylog/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "retentionDays": 7, "anonymizeClients": false })
+    );
+
+    let (status, updated) = call(
+        &app,
+        Method::PUT,
+        "/api/querylog/settings",
+        Some(json!({ "retentionDays": 30, "anonymizeClients": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        updated,
+        json!({ "retentionDays": 30, "anonymizeClients": true })
+    );
+
+    let (status, body) = call(&app, Method::GET, "/api/querylog/settings", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({ "retentionDays": 30, "anonymizeClients": true })
+    );
+
+    for days in [1, 365] {
+        let (status, _) = call(
+            &app,
+            Method::PUT,
+            "/api/querylog/settings",
+            Some(json!({ "retentionDays": days, "anonymizeClients": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "days {days}");
+    }
+}
+
+#[tokio::test]
+async fn querylog_settings_rejects_invalid_input() {
+    let (_backend, app) = test_app();
+    let cases = [
+        (
+            json!({ "retentionDays": 0, "anonymizeClients": false }),
+            "zero",
+        ),
+        (
+            json!({ "retentionDays": 366, "anonymizeClients": false }),
+            "too large",
+        ),
+        (
+            json!({ "retentionDays": -1, "anonymizeClients": false }),
+            "negative",
+        ),
+        (
+            json!({ "retentionDays": 7, "anonymizeClients": "yes" }),
+            "non-bool",
+        ),
+        (
+            json!({ "retentionDays": 7, "anonymizeClients": 1 }),
+            "numeric bool",
+        ),
+        (json!({ "retentionDays": 7 }), "missing bool"),
+        (json!({ "anonymizeClients": true }), "missing days"),
+        (json!({}), "empty"),
+    ];
+    for (body, label) in cases {
+        let (status, response) =
+            call(&app, Method::PUT, "/api/querylog/settings", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{label}");
+        let error = response["error"].as_str().expect("error string");
+        assert!(error.starts_with("invalid: "), "{label}: {error}");
+    }
 }
 
 #[tokio::test]

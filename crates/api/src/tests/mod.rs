@@ -5,6 +5,7 @@ mod error;
 mod fake;
 mod guardian;
 mod lists;
+mod pause;
 mod query;
 mod server;
 mod services;

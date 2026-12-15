@@ -8,6 +8,7 @@ use ferrous_api::{
 
 use super::ApiBackend;
 use super::views::{api, client_view};
+use crate::guardian::unix_now;
 use crate::services::{self as catalog, normalize, validate_schedule};
 use crate::state::ServiceBlockRow;
 
@@ -47,7 +48,7 @@ impl ApiBackend {
             .map_err(api)?
             .ok_or(ApiError::NotFound)?;
         let quotas = self.store.quotas().map_err(api)?;
-        Ok(client_view(&updated, &quotas))
+        Ok(client_view(&updated, &quotas, unix_now()))
     }
 }
 

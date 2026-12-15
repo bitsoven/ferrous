@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS grants (
 );";
 
 pub(crate) const HOUSEHOLD_PAUSED: &str = "household_paused";
+const HOUSEHOLD_PAUSED_UNTIL: &str = "household_paused_until";
 const MAX_QUOTA_MINUTES: u32 = 1440;
 const MAX_REQUEST_MINUTES: u32 = 240;
 
@@ -45,6 +46,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     ensure_column(conn, "lists", "category", "TEXT NOT NULL DEFAULT 'ads'")?;
     ensure_column(conn, "lists", "action", "TEXT NOT NULL DEFAULT 'block'")?;
     ensure_column(conn, "clients", "paused", "INTEGER NOT NULL DEFAULT 0")?;
+    ensure_column(conn, "clients", "paused_until", "INTEGER")?;
     conn.execute_batch(GUARDIAN_SCHEMA)
 }
 
@@ -120,8 +122,21 @@ impl Store {
         Ok(self.setting(HOUSEHOLD_PAUSED)?.as_deref() == Some("1"))
     }
 
+    pub fn household_paused_until(&self) -> Result<Option<i64>> {
+        Ok(self
+            .setting(HOUSEHOLD_PAUSED_UNTIL)?
+            .and_then(|value| value.parse::<i64>().ok()))
+    }
+
+    /// Indefinite pause/resume; clears any timed-pause expiry.
     pub fn set_household_paused(&self, paused: bool) -> Result<()> {
-        self.set_setting(HOUSEHOLD_PAUSED, if paused { "1" } else { "0" })
+        self.set_setting(HOUSEHOLD_PAUSED, if paused { "1" } else { "0" })?;
+        self.set_setting(HOUSEHOLD_PAUSED_UNTIL, "")
+    }
+
+    pub fn set_household_paused_until(&self, until: i64) -> Result<()> {
+        self.set_setting(HOUSEHOLD_PAUSED, "1")?;
+        self.set_setting(HOUSEHOLD_PAUSED_UNTIL, &until.to_string())
     }
 
     // ------------------------------------------------------------ quotas ----
