@@ -46,6 +46,14 @@ pub struct Stats {
     pub top_clients: Vec<CountStat>,
 }
 
+/// One client IP's query count and latest query time since a cutoff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientActivity {
+    pub client: String,
+    pub queries: u64,
+    pub last_seen_unix: i64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LogFilter {
     pub limit: usize,
@@ -96,6 +104,29 @@ impl LogReader {
 
     pub fn stats(&self, days: u32) -> Result<Stats> {
         self.with_connection(|conn| stats_on(conn, days))
+    }
+
+    /// Query counts and last query time per client IP since `since`.
+    pub fn client_activity(&self, since: i64) -> Result<Vec<ClientActivity>> {
+        self.with_connection(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT client, count(*), max(ts) FROM queries WHERE ts >= ?1 GROUP BY client",
+                )
+                .map_err(map_err)?;
+            let rows = statement
+                .query_map(params![since], |row| {
+                    Ok(ClientActivity {
+                        client: row.get(0)?,
+                        queries: row.get::<_, i64>(1)?.max(0) as u64,
+                        last_seen_unix: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                    })
+                })
+                .map_err(map_err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(map_err)?;
+            Ok(rows)
+        })
     }
 
     /// All-time totals in one scan instead of two separate `count(*)` runs.

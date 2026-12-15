@@ -1,0 +1,162 @@
+//! End-to-end device inventory API: lease discovery, overrides and persistence.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+fn temp_path(tag: &str, ext: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "ferrous-devices-api-{tag}-{}-{nanos}.{ext}",
+        std::process::id()
+    ))
+}
+
+async fn json_of(response: reqwest::Response) -> Value {
+    let status = response.status();
+    let text = response.text().await.expect("body");
+    assert!(status.is_success(), "unexpected HTTP {status}: {text}");
+    serde_json::from_str(&text).unwrap_or_else(|_| panic!("not json: {text}"))
+}
+
+async fn wait_for_api(http: &reqwest::Client, base: &str) {
+    for _ in 0..60 {
+        if let Ok(response) = http.get(format!("{base}/api/devices")).send().await
+            && response.status().is_success()
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("admin API never became ready");
+}
+
+async fn start(
+    db: &Path,
+    leases: &Path,
+    api_addr: std::net::SocketAddr,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (upstream, _hits) = common::spawn_counting_sink_upstream();
+    let db = db.to_path_buf();
+    let leases = leases.to_path_buf();
+    let (_listen, shutdown) = common::start_server(upstream, move |config| {
+        config.state_db = Some(db);
+        config.api_listen = Some(api_addr);
+        config.dhcp_lease_files = vec![leases];
+    })
+    .await;
+    shutdown
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_api_lists_patches_and_persists_overrides() {
+    let db = temp_path("state", "db");
+    let leases = temp_path("leases", "txt");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    std::fs::write(
+        &leases,
+        format!(
+            "{} 00:1b:63:84:45:e6 192.168.1.30 kids-iphone *\n",
+            now + 3600
+        ),
+    )
+    .expect("write leases");
+    let api_addr = common::free_tcp_port();
+    let http = reqwest::Client::new();
+    let base = format!("http://{api_addr}");
+
+    let shutdown = start(&db, &leases, api_addr).await;
+    wait_for_api(&http, &base).await;
+
+    let devices = json_of(
+        http.get(format!("{base}/api/devices"))
+            .send()
+            .await
+            .expect("list"),
+    )
+    .await;
+    let device = &devices[0];
+    assert_eq!(device["key"], "mac:00:1b:63:84:45:e6");
+    assert_eq!(device["hostname"], "kids-iphone");
+    assert_eq!(device["vendor"], "Apple, Inc.");
+    assert_eq!(device["deviceType"], "phone");
+    assert_eq!(device["typeSource"], "auto");
+    assert_eq!(device["online"], true);
+    assert_eq!(device["sources"], json!(["dhcp"]));
+
+    let key = device["key"].as_str().expect("key");
+    let patched = json_of(
+        http.patch(format!("{base}/api/devices/{key}"))
+            .json(&json!({ "label": "Kid iPhone", "deviceType": "tablet" }))
+            .send()
+            .await
+            .expect("patch"),
+    )
+    .await;
+    assert_eq!(patched["label"], "Kid iPhone");
+    assert_eq!(patched["deviceType"], "tablet");
+    assert_eq!(patched["typeSource"], "user");
+
+    let bad_type = http
+        .patch(format!("{base}/api/devices/{key}"))
+        .json(&json!({ "deviceType": "toaster" }))
+        .send()
+        .await
+        .expect("bad type");
+    assert_eq!(bad_type.status(), 400);
+
+    let unknown = http
+        .patch(format!("{base}/api/devices/ip:203.0.113.9"))
+        .json(&json!({ "label": "ghost" }))
+        .send()
+        .await
+        .expect("unknown");
+    assert_eq!(unknown.status(), 404);
+
+    drop(shutdown);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // Overrides survive a restart; the discovery snapshot is rebuilt from lease.
+    let api_addr = common::free_tcp_port();
+    let base = format!("http://{api_addr}");
+    let shutdown = start(&db, &leases, api_addr).await;
+    wait_for_api(&http, &base).await;
+    let devices = json_of(
+        http.get(format!("{base}/api/devices"))
+            .send()
+            .await
+            .expect("list"),
+    )
+    .await;
+    assert_eq!(devices[0]["label"], "Kid iPhone");
+    assert_eq!(devices[0]["deviceType"], "tablet");
+    assert_eq!(devices[0]["typeSource"], "user");
+
+    let cleared = json_of(
+        http.patch(format!("{base}/api/devices/{key}"))
+            .json(&json!({ "label": "  ", "deviceType": "" }))
+            .send()
+            .await
+            .expect("clear"),
+    )
+    .await;
+    assert_eq!(cleared["label"], Value::Null);
+    assert_eq!(cleared["typeSource"], "auto");
+
+    drop(shutdown);
+    let _ = std::fs::remove_file(&leases);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+}

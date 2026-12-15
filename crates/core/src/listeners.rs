@@ -169,6 +169,7 @@ async fn bind_pair(
 pub(crate) struct AdminApi {
     shutdown: tokio::sync::oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
+    devices_task: tokio::task::JoinHandle<()>,
 }
 
 /// Starts the REST API and UI server when `api_listen` is configured.
@@ -204,6 +205,12 @@ pub(crate) fn start_api(
         );
     }
 
+    let devices = crate::devices::Devices::new(
+        Arc::clone(&store),
+        config.dhcp_lease_files.clone(),
+        config.query_log.clone(),
+    );
+    let devices_task = devices.start_collector();
     let backend: Arc<dyn ferrous_api::Backend> = Arc::new(crate::backend::ApiBackend::new(
         crate::backend::ApiBackendDeps {
             store,
@@ -214,6 +221,7 @@ pub(crate) fn start_api(
             alert_categories: config.alert_categories.clone(),
             alert_webhook_configured: config.alert_webhook.is_some(),
             wireguard,
+            devices,
         },
     )?);
     let api_config = ferrous_api::ApiConfig {
@@ -232,13 +240,18 @@ pub(crate) fn start_api(
         }
     });
     info!(%addr, ui = config.ui_dir.is_some(), "admin API listening");
-    Ok(Some(AdminApi { shutdown, task }))
+    Ok(Some(AdminApi {
+        shutdown,
+        task,
+        devices_task,
+    }))
 }
 
 pub(crate) async fn stop_api(api: Option<AdminApi>) {
     let Some(api) = api else {
         return;
     };
+    api.devices_task.abort();
     let _ = api.shutdown.send(());
     if let Err(err) = api.task.await {
         tracing::error!(error = %err, "admin API task failed");

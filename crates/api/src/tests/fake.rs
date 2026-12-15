@@ -6,6 +6,7 @@ use std::{
 use async_trait::async_trait;
 
 pub(crate) mod auth;
+mod devices;
 mod guardian;
 mod query;
 mod wireguard;
@@ -26,6 +27,7 @@ pub(crate) struct FakeState {
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
+    devices: Vec<DeviceView>,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -62,6 +64,7 @@ impl FakeBackend {
                     seed_time_request(3, "pending", None),
                 ],
                 wireguard: wireguard::seed(),
+                devices: devices::seed(),
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -188,14 +191,10 @@ impl Backend for FakeBackend {
         Ok(state.update.clone())
     }
     async fn devices(&self) -> Result<Vec<DeviceView>, ApiError> {
-        Ok(Vec::new())
+        devices::get(self)
     }
-    async fn patch_device(
-        &self,
-        _key: String,
-        _patch: DevicePatch,
-    ) -> Result<DeviceView, ApiError> {
-        Err(ApiError::NotFound)
+    async fn patch_device(&self, key: String, patch: DevicePatch) -> Result<DeviceView, ApiError> {
+        devices::patch(self, key, patch)
     }
     async fn services(&self) -> Result<Vec<ServiceView>, ApiError> {
         Ok(Vec::new())

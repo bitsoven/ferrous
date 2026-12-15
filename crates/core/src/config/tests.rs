@@ -424,3 +424,21 @@ tunnel_ip = "10.64.0.1"
     let err = parse(&collision).expect_err("dns collision");
     assert!(matches!(err, Error::Config(m) if m.contains("collides")));
 }
+
+#[test]
+fn parses_dhcp_lease_files_with_empty_default() {
+    let defaults = parse(BASICS).expect("defaults");
+    assert!(defaults.dhcp_lease_files.is_empty());
+
+    let config = parse(&format!(
+        "{BASICS}\ndhcp_lease_files = [\"/var/lib/misc/dnsmasq.leases\", \"/tmp/kea.csv\"]\n"
+    ))
+    .expect("valid lease files");
+    assert_eq!(
+        config.dhcp_lease_files,
+        vec![
+            PathBuf::from("/var/lib/misc/dnsmasq.leases"),
+            PathBuf::from("/tmp/kea.csv")
+        ]
+    );
+}

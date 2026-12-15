@@ -12,6 +12,7 @@ use ferrous_api::{
 };
 
 use crate::cache::Cache;
+use crate::devices::Devices;
 use crate::error::Error;
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -48,6 +49,7 @@ pub(crate) struct ApiBackend {
     pub(super) alert_categories: Vec<String>,
     pub(super) alert_webhook_configured: bool,
     pub(super) wireguard: Arc<WireguardManager>,
+    pub(super) devices: Arc<Devices>,
     pub(super) started: Instant,
 }
 
@@ -61,6 +63,7 @@ pub(crate) struct ApiBackendDeps {
     pub alert_categories: Vec<String>,
     pub alert_webhook_configured: bool,
     pub wireguard: Arc<WireguardManager>,
+    pub devices: Arc<Devices>,
 }
 
 impl ApiBackend {
@@ -75,6 +78,7 @@ impl ApiBackend {
             alert_categories: deps.alert_categories,
             alert_webhook_configured: deps.alert_webhook_configured,
             wireguard: deps.wireguard,
+            devices: deps.devices,
             started: Instant::now(),
         })
     }
