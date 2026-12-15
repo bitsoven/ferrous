@@ -95,8 +95,11 @@ function normalizeQuota(q) {
   };
 }
 
-function normalizeClient(c) {
+// partial: leave services fields undefined when the payload omitted them so callers can merge.
+function normalizeClient(c, { partial = false } = {}) {
   const raw = c.listIds ?? c.list_ids;
+  const svcRaw = c.serviceIds ?? c.service_ids;
+  const override = c.servicesOverride ?? c.services_override;
   return {
     id: c.id,
     name: c.name ?? '',
@@ -105,6 +108,62 @@ function normalizeClient(c) {
     paused: Boolean(c.paused),
     listIds: Array.isArray(raw) ? raw : [],
     quotas: (Array.isArray(c.quotas) ? c.quotas : []).map(normalizeQuota),
+    servicesOverride:
+      override === undefined ? (partial ? undefined : false) : Boolean(override),
+    serviceIds: Array.isArray(svcRaw) ? svcRaw.map(String) : partial ? undefined : [],
+  };
+}
+
+const optNum = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const optStr = (v) => (v === null || v === undefined || v === '' ? null : String(v));
+
+function normalizeDevice(d) {
+  return {
+    key: String(d.key ?? ''),
+    label: optStr(d.label),
+    hostname: optStr(d.hostname),
+    ip: optStr(d.ip),
+    mac: optStr(d.mac),
+    vendor: optStr(d.vendor),
+    deviceType: optStr(d.deviceType ?? d.device_type) ?? 'other',
+    typeSource: (d.typeSource ?? d.type_source) === 'user' ? 'user' : 'auto',
+    online: Boolean(d.online),
+    connection: (d.connection ?? '') === 'wireguard' ? 'wireguard' : 'lan',
+    interface: optStr(d.interface),
+    sources: Array.isArray(d.sources) ? d.sources.map(String) : [],
+    firstSeenUnix: optNum(d.firstSeenUnix ?? d.first_seen_unix),
+    lastSeenUnix: optNum(d.lastSeenUnix ?? d.last_seen_unix),
+    queries24h: num(d.queries24h ?? d.queries_24h),
+    leaseExpiresUnix: optNum(d.leaseExpiresUnix ?? d.lease_expires_unix),
+    clientId: optNum(d.clientId ?? d.client_id),
+    clientName: optStr(d.clientName ?? d.client_name),
+    wireguardPeerName: optStr(d.wireguardPeerName ?? d.wireguard_peer_name),
+  };
+}
+
+function normalizeSchedule(s) {
+  if (!s || typeof s !== 'object') return null;
+  return {
+    daysMask: num(s.daysMask ?? s.days_mask, 127),
+    startMinute: num(s.startMinute ?? s.start_minute, 0),
+    endMinute: num(s.endMinute ?? s.end_minute, 1440),
+  };
+}
+
+function normalizeService(s) {
+  const enabled = Boolean(s.enabled);
+  return {
+    id: String(s.id ?? ''),
+    name: optStr(s.name) ?? String(s.id ?? ''),
+    category: optStr(s.category) ?? 'other',
+    domainCount: num(s.domainCount ?? s.domain_count),
+    enabled,
+    schedule: enabled ? normalizeSchedule(s.schedule) : null,
   };
 }
 
@@ -303,7 +362,35 @@ export const api = {
 
   updateClient(id, body) {
     return request(`/clients/${idOf(id)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeClient(d, { partial: true }) : d,
+    );
+  },
+
+  setClientServices(id, body) {
+    return request(`/clients/${idOf(id)}/services`, { method: 'PUT', body }).then((d) =>
       d ? normalizeClient(d) : d,
+    );
+  },
+
+  async devices() {
+    const d = await request('/devices');
+    return asArray(d, 'devices').map(normalizeDevice);
+  },
+
+  patchDevice(key, body) {
+    return request(`/devices/${idOf(key)}`, { method: 'PATCH', body }).then((d) =>
+      d ? normalizeDevice(d) : d,
+    );
+  },
+
+  async services() {
+    const d = await request('/services');
+    return asArray(d, 'services').map(normalizeService);
+  },
+
+  setServices(enabled) {
+    return request('/services', { method: 'PUT', body: { enabled } }).then((d) =>
+      asArray(d, 'services').map(normalizeService),
     );
   },
 

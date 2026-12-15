@@ -9,6 +9,8 @@
   import Dashboard from './components/Dashboard.svelte';
   import Lists from './components/Lists.svelte';
   import Clients from './components/Clients.svelte';
+  import Devices from './components/Devices.svelte';
+  import Services from './components/Services.svelte';
   import WireGuard from './components/WireGuard.svelte';
   import Guardian from './components/Guardian.svelte';
   import QueryLog from './components/QueryLog.svelte';
@@ -249,6 +251,10 @@
             <Lists />
           {:else if tab === 'clients'}
             <Clients />
+          {:else if tab === 'devices'}
+            <Devices />
+          {:else if tab === 'services'}
+            <Services />
           {:else if tab === 'wireguard'}
             <WireGuard />
           {:else if tab === 'guardian'}

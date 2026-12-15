@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt } from '../lib/format.js';
+  import { categoryLabel } from '../lib/serviceMeta.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -26,6 +27,15 @@
   let selected = $state([]);
   let formError = $state('');
   let saving = $state(false);
+
+  // Blocked services catalog + the form's custom-set selection.
+  let servicesCatalog = $state([]);
+  let servicesCatalogLoading = $state(true);
+  let servicesCatalogLoaded = $state(false);
+  let servicesCatalogError = $state('');
+  let servicesOverride = $state(false);
+  let customServices = $state([]);
+  let svcQuery = $state('');
 
   // Quota editor state.
   let quotaClientId = $state(null);
@@ -82,11 +92,59 @@
     }
   }
 
+  async function loadServices() {
+    servicesCatalogLoading = true;
+    servicesCatalogError = '';
+    try {
+      servicesCatalog = await api.services();
+      servicesCatalogLoaded = true;
+    } catch (e) {
+      servicesCatalogError = e.message || 'Could not load blocked services.';
+    } finally {
+      servicesCatalogLoading = false;
+    }
+  }
+
   onMount(() => {
     load();
+    loadServices();
   });
 
   let listNames = $derived(new Map(lists.map((l) => [String(l.id), l.url || `List ${l.id}`])));
+  let knownServiceIds = $derived(new Set(servicesCatalog.map((s) => String(s.id))));
+  let filteredCatalog = $derived.by(() => {
+    const needle = svcQuery.trim().toLowerCase();
+    return servicesCatalog
+      .filter((s) => {
+        if (!needle) return true;
+        return [s.name, s.category, categoryLabel(s.category)].some((v) =>
+          String(v ?? '').toLowerCase().includes(needle),
+        );
+      })
+      .slice()
+      .sort(
+        (a, b) =>
+          categoryLabel(a.category).localeCompare(categoryLabel(b.category)) ||
+          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+      );
+  });
+
+  function toggleCustomService(id) {
+    const key = String(id);
+    customServices = customServices.includes(key)
+      ? customServices.filter((s) => s !== key)
+      : [...customServices, key];
+  }
+
+  function clientServiceSummary(c) {
+    if (!c.servicesOverride) return 'Inherits the global blocked services';
+    if (c.serviceIds.length === 0) return 'Custom set: no services blocked for this client';
+    const names = c.serviceIds.map((id) => {
+      const match = servicesCatalog.find((s) => String(s.id) === String(id));
+      return match ? match.name : String(id);
+    });
+    return `Custom set: ${names.join(', ')}`;
+  }
   let quotaClient = $derived(clients.find((c) => String(c.id) === String(quotaClientId)) ?? null);
 
   function resetForm() {
@@ -95,6 +153,9 @@
     ip = '';
     enabled = true;
     selected = [];
+    servicesOverride = false;
+    customServices = [];
+    svcQuery = '';
     formError = '';
   }
 
@@ -104,6 +165,9 @@
     ip = client.ip;
     enabled = client.enabled;
     selected = client.listIds.map(String);
+    servicesOverride = Boolean(client.servicesOverride);
+    customServices = (client.serviceIds || []).map(String);
+    svcQuery = '';
     formError = '';
   }
 
@@ -129,12 +193,42 @@
       return match ? match.id : key;
     });
     saving = true;
+    const wasNew = editingId === null;
     try {
-      if (editingId === null) {
-        await api.addClient({ name: name.trim(), ip: ip.trim(), listIds });
-      } else {
-        await api.updateClient(editingId, { name: name.trim(), enabled, listIds });
+      const saved = wasNew
+        ? await api.addClient({ name: name.trim(), ip: ip.trim(), listIds })
+        : await api.updateClient(editingId, { name: name.trim(), enabled, listIds });
+      const targetId = wasNew ? saved?.id : editingId;
+
+      // Catalog failed to load: keep the server's service settings untouched and save the rest.
+      let servicesError = '';
+      if (servicesCatalogLoaded) {
+        if (targetId === undefined || targetId === null) {
+          servicesError = 'the server did not return the new client id';
+        } else {
+          try {
+            const serviceIds = servicesOverride
+              ? customServices.filter((id) => knownServiceIds.has(String(id)))
+              : [];
+            await api.setClientServices(targetId, { override: servicesOverride, serviceIds });
+          } catch (e) {
+            servicesError = e.message || 'Unknown error';
+          }
+        }
       }
+
+      if (servicesError) {
+        if (wasNew && targetId !== undefined && targetId !== null) {
+          // Keep editing the client that now exists so retrying does not create a duplicate.
+          editingId = targetId;
+        }
+        await load();
+        formError = wasNew
+          ? `Client “${name.trim()}” was created, but its blocked services could not be saved: ${servicesError}. The form now edits that client — save again to retry.`
+          : `Client details were saved, but its blocked services could not be saved: ${servicesError}.`;
+        return;
+      }
+
       resetForm();
       await load();
     } catch (e) {
@@ -152,6 +246,9 @@
       ip: updated.ip || prev.ip,
       listIds: Array.isArray(updated.listIds) ? updated.listIds : prev.listIds,
       quotas: Array.isArray(updated.quotas) ? updated.quotas : prev.quotas,
+      servicesOverride:
+        updated.servicesOverride === undefined ? prev.servicesOverride : updated.servicesOverride,
+      serviceIds: Array.isArray(updated.serviceIds) ? updated.serviceIds : prev.serviceIds,
     };
   }
 
@@ -390,6 +487,87 @@
           </div>
         {/if}
       </div>
+      <div class="field grow" style="flex-basis: 100%">
+        <span id="client-services-label">Blocked services</span>
+        {#if servicesCatalogLoading && !servicesCatalogLoaded}
+          <p class="small muted" style="margin: 0" aria-live="polite">Loading blocked services…</p>
+        {:else if servicesCatalogError && !servicesCatalogLoaded}
+          <div class="row" style="gap: 0.5rem">
+            <div class="alert alert-error small" role="alert" style="margin: 0; flex: 1 1 240px">
+              Could not load blocked services: {servicesCatalogError}. Other client settings can still
+              be saved.
+            </div>
+            <button type="button" class="btn btn-sm" onclick={loadServices} disabled={servicesCatalogLoading}>
+              Retry
+            </button>
+          </div>
+        {:else}
+          <div class="radio-seg" role="radiogroup" aria-labelledby="client-services-label">
+            <label class="radio-seg-opt">
+              <input
+                type="radio"
+                name="client-services-mode"
+                bind:group={servicesOverride}
+                value={false}
+              />
+              <span>Inherit global</span>
+            </label>
+            <label class="radio-seg-opt">
+              <input
+                type="radio"
+                name="client-services-mode"
+                bind:group={servicesOverride}
+                value={true}
+              />
+              <span>Custom set</span>
+            </label>
+          </div>
+          {#if !servicesOverride}
+            <p class="small muted" style="margin: 0">
+              This client blocks the same services as the global set on the Blocked services page.
+            </p>
+          {:else if servicesCatalog.length === 0}
+            <p class="small muted" style="margin: 0">No services are available to pick from.</p>
+          {:else}
+            <div class="svc-picker-head">
+              <input
+                type="search"
+                placeholder="Filter services…"
+                aria-label="Filter blocked services"
+                autocomplete="off"
+                bind:value={svcQuery}
+              />
+              <span class="small muted nowrap" aria-live="polite">
+                {customServices.length} selected
+              </span>
+            </div>
+            {#if filteredCatalog.length === 0}
+              <p class="small muted" style="margin: 0">No services match “{svcQuery.trim()}”.</p>
+            {:else}
+              <div class="svc-picker" role="group" aria-label="Custom blocked services">
+                {#each filteredCatalog as s (s.id)}
+                  <label class="svc-pick">
+                    <input
+                      type="checkbox"
+                      checked={customServices.includes(String(s.id))}
+                      onchange={() => toggleCustomService(s.id)}
+                    />
+                    <span class="svc-pick-text">
+                      <span class="svc-pick-name break">{s.name}</span>
+                      <span class="small muted">{categoryLabel(s.category)}</span>
+                    </span>
+                  </label>
+                {/each}
+              </div>
+            {/if}
+            {#if customServices.length === 0}
+              <p class="small muted" style="margin: 0">
+                No services selected: this client will not have any services blocked by its custom set.
+              </p>
+            {/if}
+          {/if}
+        {/if}
+      </div>
       {#if editingId !== null}
         <label class="check">
           <input type="checkbox" bind:checked={enabled} />
@@ -420,7 +598,7 @@
       <p class="empty">No clients configured. All devices use every enabled list.</p>
     {:else}
       <div class="table-wrap">
-        <table class="wide" style="min-width: 820px">
+        <table class="wide" style="min-width: 960px">
           <thead>
             <tr>
               <th>Name</th>
@@ -428,6 +606,7 @@
               <th>Enabled</th>
               <th>Paused</th>
               <th>Assigned lists</th>
+              <th>Blocked services</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -483,6 +662,20 @@
                         </span>
                       {/each}
                     </div>
+                  {/if}
+                </td>
+                <td>
+                  {#if c.servicesOverride}
+                    <span class="badge badge-warn" title={clientServiceSummary(c)}>
+                      <Icon name="ban" size={11} />
+                      {#if c.serviceIds.length === 0}
+                        Custom: none
+                      {:else}
+                        {c.serviceIds.length} custom {c.serviceIds.length === 1 ? 'service' : 'services'}
+                      {/if}
+                    </span>
+                  {:else}
+                    <span class="small muted" title={clientServiceSummary(c)}>Inherits global</span>
                   {/if}
                 </td>
                 <td class="nowrap">

@@ -22,6 +22,20 @@ export const SECTIONS = [
     subtitle: 'Devices on your network, the lists they use and their screen-time quotas.',
   },
   {
+    id: 'devices',
+    label: 'Devices',
+    title: 'Devices',
+    icon: 'devices',
+    subtitle: 'Every device discovered on your network, with names and types you can customise.',
+  },
+  {
+    id: 'services',
+    label: 'Blocked services',
+    title: 'Blocked services',
+    icon: 'services',
+    subtitle: 'Block whole apps and services across your network, always or on a schedule.',
+  },
+  {
     id: 'wireguard',
     label: 'WireGuard',
     title: 'WireGuard',

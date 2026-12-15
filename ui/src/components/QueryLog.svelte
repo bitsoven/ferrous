@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
-  import { fmtInt, fmtLatencyMs, fmtRcode, fmtTime } from '../lib/format.js';
+  import { fmtInt, fmtLatencyMs, fmtReason, fmtRcode, fmtTime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -18,6 +18,8 @@
   let clientInput = $state('');
   let blockedOnly = $state(false);
   let applied = $state({ client: '', blocked: false });
+  // Service id -> name for "service:<id>" reasons; falls back to prettified ids on failure.
+  let serviceNames = $state(new Map());
 
   let seq = 0;
 
@@ -46,6 +48,14 @@
 
   onMount(() => {
     load(0);
+    api
+      .services()
+      .then((list) => {
+        serviceNames = new Map(list.map((s) => [String(s.id), s.name]));
+      })
+      .catch(() => {
+        // The catalog is optional here; reasons fall back to a prettified id.
+      });
   });
 
   function applyFilters(event) {
@@ -150,7 +160,7 @@
               <tr>
                 <td class="nowrap small">{fmtTime(e.ts)}</td>
                 <td class="nowrap mono">{e.client || '—'}</td>
-                <td class="break mono" style="min-width: 12rem">{e.name || '—'}</td>
+                <td class="break mono" style="min-width: 10.5rem">{e.name || '—'}</td>
                 <td class="nowrap">{e.qtype || '—'}</td>
                 <td class="nowrap small">{fmtRcode(e.rcode)}</td>
                 <td>
@@ -165,9 +175,11 @@
                     {e.blocked ? 'Blocked' : 'Forwarded'}
                   </span>
                 </td>
-                <td class="nowrap">
+                <td class="reason-cell">
                   {#if e.reason}
-                    <span class="badge badge-muted cell-mono" style="font-weight: 600">{e.reason}</span>
+                    <span class="badge badge-muted reason-badge" style="font-weight: 600">
+                      {fmtReason(e.reason, serviceNames)}
+                    </span>
                   {:else}
                     <span class="muted">—</span>
                   {/if}

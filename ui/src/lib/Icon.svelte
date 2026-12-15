@@ -9,6 +9,17 @@
       '<path d="M12 3l7 3v5.2c0 4.5-2.9 8.3-7 10.1-4.1-1.8-7-5.6-7-10.1V6z"/><path d="M9 12.2l2.1 2.1 4-4.2"/>',
     clients:
       '<rect x="2.5" y="4" width="13" height="9" rx="2"/><path d="M6 17h5"/><path d="M8.5 13v4"/><rect x="16.5" y="8.5" width="5" height="11.5" rx="1.6"/><path d="M18.7 17.3h0.6"/>',
+    devices:
+      '<rect x="3" y="4.5" width="12" height="8.5" rx="1.8"/><path d="M2 16.5h14"/><rect x="17" y="8" width="4.5" height="10.5" rx="1.4"/><path d="M18.9 16.4h.7"/>',
+    services:
+      '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><path d="M14 14l6 6"/><path d="M20 14l-6 6"/>',
+    chat: '<path d="M4 6.2A2.7 2.7 0 016.7 3.5h10.6A2.7 2.7 0 0120 6.2v6.6a2.7 2.7 0 01-2.7 2.7H10l-4.6 4v-4A2.7 2.7 0 014 12.8z"/><path d="M8 8.2h8"/><path d="M8 11.2h5"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="M10.2 8.4l5 3.6-5 3.6z"/>',
+    music:
+      '<path d="M9.5 17.5V6.2l9-1.8v11"/><circle cx="7.1" cy="17.6" r="2.4"/><circle cx="16.1" cy="15.6" r="2.4"/>',
+    cart: '<circle cx="9.6" cy="19.2" r="1.3"/><circle cx="16.8" cy="19.2" r="1.3"/><path d="M3 4.5h2.4l2.2 10.2h10.2l1.8-7.2H6.1"/>',
+    gamepad:
+      '<path d="M7.6 8h8.8a4.4 4.4 0 014.2 5.7l-.9 3a2.3 2.3 0 01-4.1.8L14 16h-4l-1.6 1.5a2.3 2.3 0 01-4.1-.8l-.9-3A4.4 4.4 0 017.6 8z"/><path d="M7.5 11.2v3"/><path d="M6 12.7h3"/><path d="M16 11.4h.01"/><path d="M18 13.4h.01"/>',
     wireguard:
       '<circle cx="8" cy="15.5" r="4.2"/><path d="M11 12.5L20.5 3"/><path d="M16.8 6.7l3 3"/><path d="M14.2 9.3l2.4 2.4"/>',
     guardian:
