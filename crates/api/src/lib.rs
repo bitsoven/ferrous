@@ -3,6 +3,7 @@
 
 mod auth;
 mod backend;
+mod dhcp;
 mod dto;
 mod error;
 mod guardian;
@@ -19,14 +20,15 @@ mod tests;
 pub use backend::Backend;
 pub use dto::{
     BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView, CountItem,
-    DEVICE_TYPES, DayStat, DevicePatch, DeviceView, EnabledService, GuardianPatch, GuardianView,
-    ListPatch, ListView, LoginRequest, NewClient, NewList, NewQuota, NewRewrite, NewRule,
-    NewTimeRequest, NewWireguardPeer, PasswordChange, PresetView, QueryEntry, QueryLogPage,
-    QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch, RuleView,
-    SafetyUpdate, SafetyView, ServiceSchedule, ServiceView, ServicesUpdate, SessionResponse,
-    SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView,
-    UserView, WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
-    WireguardView,
+    DEVICE_TYPES, DayStat, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
+    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, EnabledService, GuardianPatch,
+    GuardianView, ListPatch, ListView, LoginRequest, NewClient, NewList, NewQuota, NewRewrite,
+    NewRule, NewTimeRequest, NewWireguardPeer, PasswordChange, PresetView, QueryEntry,
+    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
+    RuleView, SafetyUpdate, SafetyView, ServiceSchedule, ServiceView, ServicesUpdate,
+    SessionResponse, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
+    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 pub use error::ApiError;
 pub use server::{ApiConfig, router, serve};

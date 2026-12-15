@@ -7,6 +7,7 @@ use async_trait::async_trait;
 
 pub(crate) mod auth;
 mod devices;
+mod dhcp;
 mod fixtures;
 mod guardian;
 mod query;
@@ -19,12 +20,14 @@ use fixtures::{seed_client, seed_list, seed_time_request};
 
 use crate::{
     ApiError, Backend, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
-    DevicePatch, DeviceView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList,
-    NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage,
-    QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch, RuleView,
-    SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView,
-    StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
-    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
+    DhcpStaticLeaseView, DhcpView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
+    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView,
+    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
+    RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery,
+    StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 #[derive(Clone)]
@@ -35,6 +38,9 @@ pub(crate) struct FakeState {
     guardian: GuardianView,
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
+    dhcp: DhcpView,
+    dhcp_leases: Vec<DhcpLeaseView>,
+    dhcp_static_leases: Vec<DhcpStaticLeaseView>,
     devices: Vec<DeviceView>,
     rules: Vec<RuleView>,
     presets: Vec<PresetView>,
@@ -51,6 +57,7 @@ pub(crate) struct FakeState {
     pub(crate) last_stats: Option<StatsQuery>,
     pub(crate) last_time_request_query: Option<TimeRequestQuery>,
     pub(crate) last_wireguard_update: Option<WireguardSettingsUpdate>,
+    pub(crate) last_dhcp_update: Option<DhcpSettingsInput>,
     pub(crate) wireguard_settings_error: Option<ApiError>,
     pub(crate) update: UpdateView,
     pub(crate) update_error: Option<ApiError>,
@@ -78,6 +85,9 @@ impl FakeBackend {
                     seed_time_request(3, "pending", None),
                 ],
                 wireguard: wireguard::seed(),
+                dhcp: dhcp::seed_settings(),
+                dhcp_leases: dhcp::seed_leases(),
+                dhcp_static_leases: dhcp::seed_static_leases(),
                 devices: devices::seed(),
                 rules: rules::seed_rules(),
                 presets: rules::seed_presets(),
@@ -98,6 +108,7 @@ impl FakeBackend {
                 last_stats: None,
                 last_time_request_query: None,
                 last_wireguard_update: None,
+                last_dhcp_update: None,
                 wireguard_settings_error: None,
                 update: UpdateView {
                     current_version: "0.0.0-test".into(),
@@ -434,5 +445,33 @@ impl Backend for FakeBackend {
     }
     async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError> {
         safety::set_settings(self, update)
+    }
+    async fn dhcp(&self) -> Result<DhcpView, ApiError> {
+        dhcp::get(self)
+    }
+    async fn update_dhcp_settings(&self, input: DhcpSettingsInput) -> Result<DhcpView, ApiError> {
+        dhcp::update_settings(self, input)
+    }
+    async fn dhcp_leases(&self) -> Result<Vec<DhcpLeaseView>, ApiError> {
+        dhcp::leases(self)
+    }
+    async fn dhcp_static_leases(&self) -> Result<Vec<DhcpStaticLeaseView>, ApiError> {
+        dhcp::static_leases(self)
+    }
+    async fn add_dhcp_static_lease(
+        &self,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        dhcp::add_static(self, input)
+    }
+    async fn patch_dhcp_static_lease(
+        &self,
+        id: i64,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        dhcp::patch_static(self, id, input)
+    }
+    async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError> {
+        dhcp::delete_static(self, id)
     }
 }

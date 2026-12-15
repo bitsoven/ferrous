@@ -7,13 +7,15 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use ferrous_api::{
-    ApiError, Backend, ClientPatch, ClientView, ListPatch, ListView, NewClient, NewList,
+    ApiError, Backend, ClientPatch, ClientView, DhcpLeaseView, DhcpSettingsInput,
+    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, ListPatch, ListView, NewClient, NewList,
     NewRewrite, QueryEntry, QueryLogPage, QueryLogQuery, RewritePatch, RewriteView, SafetyUpdate,
     SafetyView, StatsQuery, StatsView, StatusView, UpdateView,
 };
 
 use crate::cache::Cache;
 use crate::devices::Devices;
+use crate::dhcp::DhcpManager;
 use crate::error::Error;
 use crate::filter::Filter;
 use crate::guardian::Guardian;
@@ -26,6 +28,7 @@ use views::{api, client_view, count_item, day_stat, list_view};
 
 mod auth;
 mod devices;
+mod dhcp;
 mod guardian;
 mod rules;
 mod safety;
@@ -52,6 +55,7 @@ pub(crate) struct ApiBackend {
     pub(super) alert_categories: Vec<String>,
     pub(super) alert_webhook_configured: bool,
     pub(super) wireguard: Arc<WireguardManager>,
+    pub(super) dhcp: Arc<DhcpManager>,
     pub(super) devices: Arc<Devices>,
     pub(super) started: Instant,
 }
@@ -66,6 +70,7 @@ pub(crate) struct ApiBackendDeps {
     pub alert_categories: Vec<String>,
     pub alert_webhook_configured: bool,
     pub wireguard: Arc<WireguardManager>,
+    pub dhcp: Arc<DhcpManager>,
     pub devices: Arc<Devices>,
 }
 
@@ -81,6 +86,7 @@ impl ApiBackend {
             alert_categories: deps.alert_categories,
             alert_webhook_configured: deps.alert_webhook_configured,
             wireguard: deps.wireguard,
+            dhcp: deps.dhcp,
             devices: deps.devices,
             started: Instant::now(),
         })
@@ -538,6 +544,41 @@ impl Backend for ApiBackend {
 
     async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError> {
         self.set_safety_api(update).await
+    }
+
+    async fn dhcp(&self) -> Result<DhcpView, ApiError> {
+        self.dhcp_api().await
+    }
+
+    async fn update_dhcp_settings(&self, input: DhcpSettingsInput) -> Result<DhcpView, ApiError> {
+        self.update_dhcp_settings_api(input).await
+    }
+
+    async fn dhcp_leases(&self) -> Result<Vec<DhcpLeaseView>, ApiError> {
+        self.dhcp_leases_api().await
+    }
+
+    async fn dhcp_static_leases(&self) -> Result<Vec<DhcpStaticLeaseView>, ApiError> {
+        self.dhcp_static_leases_api().await
+    }
+
+    async fn add_dhcp_static_lease(
+        &self,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        self.add_dhcp_static_lease_api(input).await
+    }
+
+    async fn patch_dhcp_static_lease(
+        &self,
+        id: i64,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError> {
+        self.patch_dhcp_static_lease_api(id, input).await
+    }
+
+    async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError> {
+        self.delete_dhcp_static_lease_api(id).await
     }
 }
 

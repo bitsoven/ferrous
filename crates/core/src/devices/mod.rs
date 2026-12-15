@@ -27,6 +27,7 @@ mod views;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use types::normalize_mac;
 use types::{ClientRecord, DeviceRecord, DnsActivity, Observations, WgPeer};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -157,13 +158,46 @@ impl Devices {
                 ip: IpAddr::V4(peer.tunnel_ip),
             })
             .collect();
+        let mut lease_observations = leases::read_leases(&paths, now);
+        lease_observations.extend(self.dhcp_leases(now)?);
         Ok(Observations {
             neighbors: neighbor::neighbors(),
-            leases: leases::read_leases(&paths, now),
+            leases: lease_observations,
             clients,
             wg_peers,
             dns: self.dns_activity(now),
         })
+    }
+
+    /// Active leases from the built-in DHCP server plus static reservations
+    /// (infinite expiry) that are not currently assigned.
+    fn dhcp_leases(&self, now: i64) -> Result<Vec<types::Lease>, Error> {
+        let active = self.store.dhcp_active_leases(now)?;
+        let statics = self.store.dhcp_static_leases()?;
+        let mut leases: Vec<types::Lease> = active
+            .into_iter()
+            .map(|row| types::Lease {
+                ip: IpAddr::V4(row.ip),
+                mac: Some(row.mac),
+                hostname: row.hostname,
+                expires_unix: row.expires_unix,
+            })
+            .collect();
+        for reservation in statics {
+            let ip = IpAddr::V4(reservation.ip);
+            let seen = leases.iter().any(|lease| {
+                lease.mac.as_deref() == Some(reservation.mac.as_str()) || lease.ip == ip
+            });
+            if !seen {
+                leases.push(types::Lease {
+                    ip,
+                    mac: Some(reservation.mac),
+                    hostname: reservation.hostname,
+                    expires_unix: None,
+                });
+            }
+        }
+        Ok(leases)
     }
 
     fn lease_paths(&self) -> Vec<PathBuf> {

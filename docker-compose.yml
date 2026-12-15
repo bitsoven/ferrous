@@ -17,6 +17,10 @@ services:
       - "5301:5301/tcp"
       # Embedded WireGuard DNS endpoint (optional; drop if [wireguard] is unused)
       - "51820:51820/udp"
+      # Built-in DHCPv4 server (optional; enable/configure it in the UI/API and
+      # drop this mapping when DHCP is off). A host DHCP server must not already
+      # own UDP 67.
+      - "67:67/udp"
     volumes:
       # Create it first: cp ferrous.example.toml ferrous.toml
       - ./ferrous.toml:/etc/ferrous/ferrous.toml:ro
@@ -40,6 +44,9 @@ volumes:
 #   api_listen = "0.0.0.0:5301"
 #   api_token = "replace-with-a-long-random-token"   # optional, for scripts
 #   ui_dir = "/usr/share/ferrous/ui"
+#
+#   # DHCPv4 is configured entirely in the UI/API (listen defaults to
+#   # 0.0.0.0:67; publish 67/udp above when it is enabled). No config keys.
 #
 #   [wireguard]
 #   listen = "0.0.0.0:51820"

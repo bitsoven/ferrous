@@ -11,6 +11,7 @@ async-trait.workspace = true
 base64.workspace = true
 boringtun.workspace = true
 chrono.workspace = true
+dhcproto.workspace = true
 etherparse.workspace = true
 ferrous-api = { path = "../api" }
 getrandom.workspace = true

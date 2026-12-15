@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ferrous_api::DeviceView;
 
 use super::*;
-use crate::state::{DeviceMeta, Store};
+use crate::state::{DeviceMeta, DhcpLeaseRow, Store};
 
 mod merge_tests;
 
@@ -278,6 +278,61 @@ async fn manager_collects_leases_clients_and_dns_sources() {
         name.push(suffix);
         let _ = std::fs::remove_file(name);
     }
+}
+
+#[tokio::test]
+async fn manager_merges_builtin_dhcp_leases_and_reservations() {
+    let now = crate::state::unix_now();
+    let store = Arc::new(Store::open(None).expect("store"));
+    for (mac, address, hostname, expires) in [
+        (
+            "aa:bb:cc:dd:ee:31",
+            "192.168.1.31",
+            Some("kid-laptop"),
+            Some(now + 3600),
+        ),
+        (
+            "aa:bb:cc:dd:ee:32",
+            "192.168.1.32",
+            Some("expired"),
+            Some(now - 1),
+        ),
+    ] {
+        store
+            .upsert_dhcp_lease(&DhcpLeaseRow {
+                mac: mac.into(),
+                ip: address.parse::<std::net::Ipv4Addr>().expect("ipv4"),
+                hostname: hostname.map(str::to_string),
+                expires_unix: expires,
+                is_static: false,
+                updated_unix: now,
+            })
+            .expect("lease");
+    }
+    store
+        .insert_dhcp_static_lease(
+            "aa:bb:cc:dd:ee:33",
+            "192.168.1.33".parse().expect("ipv4"),
+            Some("nas"),
+        )
+        .expect("static");
+
+    let devices = Devices::new(store, Vec::new(), None);
+    let views = devices.list().await.expect("list");
+    let active = find(&views, "mac:aa:bb:cc:dd:ee:31");
+    assert_eq!(active.hostname.as_deref(), Some("kid-laptop"));
+    assert_eq!(active.sources, vec!["dhcp"]);
+    assert_eq!(active.lease_expires_unix, Some(now + 3600));
+    assert!(active.online);
+    assert!(
+        views.iter().all(|view| view.key != "mac:aa:bb:cc:dd:ee:32"),
+        "expired dynamic leases are hidden"
+    );
+    let reserved = find(&views, "mac:aa:bb:cc:dd:ee:33");
+    assert_eq!(reserved.hostname.as_deref(), Some("nas"));
+    assert_eq!(reserved.sources, vec!["dhcp"]);
+    assert_eq!(reserved.lease_expires_unix, None);
+    assert!(reserved.online);
 }
 
 #[tokio::test]

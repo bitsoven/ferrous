@@ -6,7 +6,9 @@ use axum::{
 };
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
-use crate::{Backend, auth::require_auth, guardian, handlers, rules, safety, session, wireguard};
+use crate::{
+    Backend, auth::require_auth, dhcp, guardian, handlers, rules, safety, session, wireguard,
+};
 
 /// HTTP API configuration.
 // No `Debug` derive: `token` is a secret and must not be formatted into logs.
@@ -134,6 +136,16 @@ fn api_routes() -> Router<AppState> {
         .route(
             "/api/safety",
             get(safety::get_safety).put(safety::put_safety),
+        )
+        .route("/api/dhcp", get(dhcp::get_dhcp).put(dhcp::put_dhcp))
+        .route("/api/dhcp/leases", get(dhcp::get_leases))
+        .route(
+            "/api/dhcp/static-leases",
+            get(dhcp::get_static_leases).post(dhcp::add_static_lease),
+        )
+        .route(
+            "/api/dhcp/static-leases/{id}",
+            patch(dhcp::patch_static_lease).delete(dhcp::delete_static_lease),
         )
 }
 

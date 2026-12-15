@@ -2,12 +2,14 @@ use async_trait::async_trait;
 
 use crate::{
     ApiError, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
-    DevicePatch, DeviceView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList,
-    NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage,
-    QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch, RuleView,
-    SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView,
-    StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
-    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput,
+    DhcpStaticLeaseView, DhcpView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
+    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PresetView,
+    QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, RewritePatch, RewriteView, RulePatch,
+    RuleView, SafetyUpdate, SafetyView, ServiceView, ServicesUpdate, SessionView, StatsQuery,
+    StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -91,4 +93,18 @@ pub trait Backend: Send + Sync + 'static {
     async fn delete_rewrite(&self, id: i64) -> Result<(), ApiError>;
     async fn safety(&self) -> Result<SafetyView, ApiError>;
     async fn set_safety(&self, update: SafetyUpdate) -> Result<SafetyView, ApiError>;
+    async fn dhcp(&self) -> Result<DhcpView, ApiError>;
+    async fn update_dhcp_settings(&self, input: DhcpSettingsInput) -> Result<DhcpView, ApiError>;
+    async fn dhcp_leases(&self) -> Result<Vec<DhcpLeaseView>, ApiError>;
+    async fn dhcp_static_leases(&self) -> Result<Vec<DhcpStaticLeaseView>, ApiError>;
+    async fn add_dhcp_static_lease(
+        &self,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError>;
+    async fn patch_dhcp_static_lease(
+        &self,
+        id: i64,
+        input: DhcpStaticLeaseInput,
+    ) -> Result<DhcpStaticLeaseView, ApiError>;
+    async fn delete_dhcp_static_lease(&self, id: i64) -> Result<(), ApiError>;
 }
