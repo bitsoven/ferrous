@@ -107,3 +107,40 @@ fn representative_domains_match() {
     assert_eq!(discord.classify("discord.com"), Verdict::Blocked);
     assert_eq!(discord.classify("discord.gg"), Verdict::Blocked);
 }
+
+#[test]
+fn cached_catalog_engine_is_reused_and_matches_fresh_compile() {
+    let service = find("tiktok").expect("tiktok");
+    let first = service.compiled();
+    let second = service.compiled();
+    assert!(
+        std::sync::Arc::ptr_eq(first, second),
+        "catalog engine must compile once"
+    );
+    let fresh = service.compile();
+    for query in ["tiktok.com", "www.tiktok.com", "example.com", "TRACKER.com"] {
+        assert_eq!(first.classify(query), fresh.classify(query), "{query}");
+    }
+}
+
+#[test]
+fn snapshot_reuses_catalog_engines_across_syncs() {
+    let store = Store::open(None).expect("in-memory store");
+    store
+        .add_service_block("tiktok", None)
+        .expect("enable service");
+    let first = snapshot(&store).expect("snapshot");
+    let second = snapshot(&store).expect("snapshot");
+    let cached = find("tiktok").expect("tiktok").compiled();
+
+    assert_eq!(first.matchers.len(), 1);
+    assert!(std::sync::Arc::ptr_eq(&first.matchers[0].engine, cached));
+    assert!(std::sync::Arc::ptr_eq(
+        &first.matchers[0].engine,
+        &second.matchers[0].engine
+    ));
+    assert_eq!(
+        first.matchers[0].engine.classify("tiktok.com"),
+        Verdict::Blocked
+    );
+}

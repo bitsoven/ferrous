@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use ferrous_api::ServiceSchedule;
 use serde::Deserialize;
@@ -47,12 +47,19 @@ pub struct CatalogService {
     /// Number of ABP rules in the definition (the API's `domainCount`).
     pub domain_count: usize,
     pub(crate) rules: Vec<String>,
+    /// Lazily compiled matcher reused by every snapshot/sync for this service.
+    compiled: OnceLock<Arc<ferrous_blocklist::Engine>>,
 }
 
 impl CatalogService {
     /// Compiles this service's rules into a fresh matcher engine.
     pub(crate) fn compile(&self) -> ferrous_blocklist::Engine {
         compile_rules(&self.rules)
+    }
+
+    /// Returns this service's cached compiled engine, compiling once on first use.
+    pub(crate) fn compiled(&self) -> &Arc<ferrous_blocklist::Engine> {
+        self.compiled.get_or_init(|| Arc::new(self.compile()))
     }
 }
 
@@ -95,16 +102,14 @@ fn load_catalog() -> Result<Vec<CatalogService>> {
                 entry.id
             )));
         }
-        let service = CatalogService {
+        services.push(CatalogService {
             id: entry.id,
             name: entry.name,
             category: entry.category,
             domain_count: entry.rules.len(),
             rules: entry.rules,
-        };
-        // Compile once up front so callers never see an unusable definition.
-        let _ = service.compile();
-        services.push(service);
+            compiled: OnceLock::new(),
+        });
     }
     Ok(services)
 }
@@ -153,7 +158,7 @@ pub(crate) fn snapshot(store: &Store) -> Result<ServiceSnapshot> {
             let service = find(&id)?;
             Some(ServiceMatcher {
                 id: service.id.clone(),
-                engine: service.compile(),
+                engine: Arc::clone(service.compiled()),
                 global_schedule: global.get(&service.id).copied(),
             })
         })

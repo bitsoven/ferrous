@@ -246,3 +246,63 @@ fn invalid_rules_are_rejected_with_a_reason() {
     assert!(validate_rule(&"a".repeat(1024)).is_err());
     assert!(validate_rule("||ok.example^$dnstype=A,AAAA,client=10.0.0.0/8").is_ok());
 }
+
+#[test]
+fn query_names_are_normalized_and_invalid_names_match_nothing() {
+    let rules = set(&[
+        "||ads.example^$denyallow=ok.ads.example",
+        "@@||allow.example^",
+    ]);
+    assert_eq!(
+        verdict(&rules, "ADS.EXAMPLE.", RecordType::A),
+        RuleVerdict::Block
+    );
+    assert_eq!(
+        verdict(&rules, " OK.ADS.EXAMPLE. ", RecordType::A),
+        RuleVerdict::None
+    );
+    assert_eq!(
+        verdict(&rules, "ALLOW.EXAMPLE.", RecordType::A),
+        RuleVerdict::Allow
+    );
+    assert_eq!(
+        rules.evaluate_normalized(CLIENT, "ads.example", RecordType::A),
+        RuleVerdict::Block
+    );
+    for bad in [
+        "",
+        ".",
+        ".ads.example",
+        "ads..example",
+        "not a domain",
+        "münchen.de",
+    ] {
+        assert_eq!(
+            verdict(&rules, bad, RecordType::A),
+            RuleVerdict::None,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn modifiers_apply_to_normalized_query_names() {
+    let rules = set(&["||typed.example^$dnstype=A,client=192.0.2.0/24,denyallow=ok.typed.example"]);
+    assert_eq!(
+        verdict(&rules, "TYPED.EXAMPLE.", RecordType::A),
+        RuleVerdict::Block
+    );
+    assert_eq!(
+        verdict(&rules, "typed.example", RecordType::AAAA),
+        RuleVerdict::None
+    );
+    assert_eq!(
+        verdict(&rules, "OK.TYPED.EXAMPLE.", RecordType::A),
+        RuleVerdict::None
+    );
+    let other: IpAddr = "198.51.100.7".parse().expect("ip");
+    assert_eq!(
+        rules.evaluate(other, "TYPED.EXAMPLE.", RecordType::A),
+        RuleVerdict::None
+    );
+}

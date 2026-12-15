@@ -1,6 +1,6 @@
 //! The matcher: compiled block/allow rules and the classification verdict.
 
-use regex::{Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 
 use crate::format::{Entry, Format, Parsed, parse};
 use crate::lines::normalize;
@@ -36,11 +36,38 @@ pub struct LoadReport {
     pub bad_regex: usize,
 }
 
-/// A compiled regex plus the source needed to rebuild it from a snapshot.
-#[derive(Debug)]
-struct Pattern {
-    source: String,
-    regex: Regex,
+/// Regex pattern sources plus their compiled set, rebuilt after bulk loads.
+#[derive(Debug, Default)]
+struct PatternSet {
+    sources: Vec<String>,
+    compiled: RegexSet,
+}
+
+impl PatternSet {
+    fn len(&self) -> usize {
+        self.sources.len()
+    }
+
+    fn is_match(&self, domain: &str) -> bool {
+        !self.sources.is_empty() && self.compiled.is_match(domain)
+    }
+
+    fn rebuild(&mut self) -> std::result::Result<(), regex::Error> {
+        if self.sources.is_empty() {
+            self.compiled = RegexSet::empty();
+            return Ok(());
+        }
+        // Individual patterns are validated with `compile` at REGEX_SIZE_LIMIT;
+        // the set's budget covers their sum so combining cannot reject them.
+        let limit = REGEX_SIZE_LIMIT
+            .saturating_mul(self.sources.len())
+            .saturating_add(REGEX_SIZE_LIMIT);
+        self.compiled = RegexSetBuilder::new(&self.sources)
+            .case_insensitive(true)
+            .size_limit(limit)
+            .build()?;
+        Ok(())
+    }
 }
 
 /// The compiled blocklist and allowlist.
@@ -48,8 +75,8 @@ struct Pattern {
 pub struct Engine {
     block: DomainTrie,
     allow: DomainTrie,
-    block_patterns: Vec<Pattern>,
-    allow_patterns: Vec<Pattern>,
+    block_patterns: PatternSet,
+    allow_patterns: PatternSet,
     bad_regex: usize,
 }
 
@@ -87,6 +114,7 @@ impl Engine {
             self.add_entry(entry, true, &mut report);
         }
         self.bad_regex = self.bad_regex.saturating_add(report.bad_regex);
+        self.rebuild_patterns();
         report
     }
 
@@ -111,6 +139,7 @@ impl Engine {
 
         let mut report = LoadReport::default();
         self.add_entry(entry, true, &mut report);
+        self.rebuild_patterns();
         report.allowed > 0
     }
 
@@ -119,12 +148,17 @@ impl Engine {
         let Some(domain) = normalize(domain) else {
             return Verdict::Unlisted;
         };
-        let domain: &str = &domain;
+        self.classify_normalized(&domain)
+    }
 
-        if self.allow.contains(domain) || self.matches(&self.allow_patterns, domain) {
+    /// Classifies a canonical domain (lowercase, no trailing dot, as returned
+    /// by [`crate::lines::normalize`]) without normalizing or validating again.
+    /// Allowlist matches always win over block matches.
+    pub fn classify_normalized(&self, domain: &str) -> Verdict {
+        if self.allow.contains(domain) || self.allow_patterns.is_match(domain) {
             return Verdict::Allowed;
         }
-        if self.block.contains(domain) || self.matches(&self.block_patterns, domain) {
+        if self.block.contains(domain) || self.block_patterns.is_match(domain) {
             return Verdict::Blocked;
         }
         Verdict::Unlisted
@@ -146,10 +180,17 @@ impl Engine {
         self.bad_regex
     }
 
-    fn matches(&self, patterns: &[Pattern], domain: &str) -> bool {
-        patterns
-            .iter()
-            .any(|pattern| pattern.regex.is_match(domain))
+    // Kept in one place because both mutating entry points must rebuild the
+    // sets after their bulk additions. Every source already passed `compile`
+    // with the same syntax/size limits, and the set budget covers their sum,
+    // so a rebuild failure is unreachable for validated sources.
+    fn rebuild_patterns(&mut self) {
+        self.block_patterns
+            .rebuild()
+            .expect("validated block patterns compile as a set");
+        self.allow_patterns
+            .rebuild()
+            .expect("validated allow patterns compile as a set");
     }
 
     fn add_entry(&mut self, entry: Entry, allow: bool, report: &mut LoadReport) {
@@ -175,19 +216,16 @@ impl Engine {
     }
 
     fn add_regex(&mut self, source: &str, allow: bool, report: &mut LoadReport) {
-        let Some(compiled) = compile(source) else {
+        if compile(source).is_none() {
             report.bad_regex += 1;
             return;
-        };
+        }
         let patterns = if allow {
             &mut self.allow_patterns
         } else {
             &mut self.block_patterns
         };
-        patterns.push(Pattern {
-            source: source.to_string(),
-            regex: compiled,
-        });
+        patterns.sources.push(source.to_string());
         bump(report, allow);
     }
 }
@@ -238,5 +276,60 @@ mod tests {
         let report = engine.load(Format::AdblockPlus, "/[unclosed/\n");
         assert_eq!(report.bad_regex, 1);
         assert_eq!(engine.bad_regex_count(), 1);
+    }
+
+    #[test]
+    fn validated_patterns_survive_a_bad_regex_neighbour() {
+        let mut engine = Engine::new();
+        let report = engine.load(
+            Format::AdblockPlus,
+            concat!(
+                "/^one\\.example$/\n",
+                "/[unclosed/\n",
+                "/^two\\.example$/\n",
+                "@@/^ok\\.example$/\n",
+            ),
+        );
+        assert_eq!(report.blocked, 2);
+        assert_eq!(report.allowed, 1);
+        assert_eq!(report.bad_regex, 1);
+        assert_eq!(engine.blocked_count(), 2);
+        assert_eq!(engine.allowed_count(), 1);
+        assert_eq!(engine.classify("one.example"), Verdict::Blocked);
+        assert_eq!(engine.classify("two.example"), Verdict::Blocked);
+        assert_eq!(engine.classify("ok.example"), Verdict::Allowed);
+        assert_eq!(engine.classify("nope.example"), Verdict::Unlisted);
+    }
+
+    #[test]
+    fn classify_normalized_matches_classify() {
+        let mut engine = Engine::new();
+        engine.load(
+            Format::AdblockPlus,
+            "||example.com^\n||ad*.wild.example^\n@@||ok.example.com^\n",
+        );
+        for raw in [
+            "example.com",
+            "EXAMPLE.COM.",
+            "ok.example.com",
+            "OK.EXAMPLE.COM.",
+            "ad1.wild.example",
+            "AD1.WILD.EXAMPLE.",
+            "clean.example",
+        ] {
+            let canonical = normalize(raw).expect("valid query");
+            assert_eq!(engine.classify(raw), engine.classify_normalized(&canonical));
+        }
+        for bad in [
+            "",
+            ".",
+            ".example.com",
+            "a..b",
+            "not a domain",
+            "münchen.de",
+        ] {
+            assert_eq!(engine.classify(bad), Verdict::Unlisted);
+            assert!(normalize(bad).is_none());
+        }
     }
 }

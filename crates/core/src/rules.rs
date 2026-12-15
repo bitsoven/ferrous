@@ -56,11 +56,25 @@ struct CompiledRule {
 
 impl RuleSet {
     /// Applies every enabled rule and reports the strongest verdict.
+    #[cfg(test)]
     pub(crate) fn evaluate(&self, client: IpAddr, domain: &str, qtype: RecordType) -> RuleVerdict {
+        let Some(domain) = ferrous_blocklist::lines::normalize(domain) else {
+            return RuleVerdict::None;
+        };
+        self.evaluate_normalized(client, domain.as_ref(), qtype)
+    }
+
+    /// Evaluates an already-normalized domain (lowercase, no trailing dot).
+    pub(crate) fn evaluate_normalized(
+        &self,
+        client: IpAddr,
+        domain: &str,
+        qtype: RecordType,
+    ) -> RuleVerdict {
         let mut allow = false;
         let mut block = false;
         for rule in &self.rules {
-            if !rule.matches(client, domain, qtype) {
+            if !rule.matches_normalized(client, domain, qtype) {
                 continue;
             }
             if rule.important {
@@ -83,7 +97,7 @@ impl RuleSet {
 }
 
 impl CompiledRule {
-    fn matches(&self, client: IpAddr, domain: &str, qtype: RecordType) -> bool {
+    fn matches_normalized(&self, client: IpAddr, domain: &str, qtype: RecordType) -> bool {
         if let Some(types) = &self.qtypes
             && !types.contains(&qtype)
         {
@@ -95,11 +109,11 @@ impl CompiledRule {
             return false;
         }
         if let Some(exempt) = &self.denyallow
-            && exempt.classify(domain) == Verdict::Allowed
+            && exempt.classify_normalized(domain) == Verdict::Allowed
         {
             return false;
         }
-        let verdict = self.engine.classify(domain);
+        let verdict = self.engine.classify_normalized(domain);
         if self.allow {
             verdict == Verdict::Allowed
         } else {
