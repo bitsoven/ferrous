@@ -1,10 +1,11 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { apiFilters } from '../lib/apiFilters.js';
   import { fmtInt, fmtLatencyMs, fmtReason, fmtRcode, fmtTime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
   import PageHeader from './PageHeader.svelte';
   import QueryLogSettings from './QueryLogSettings.svelte';
 
@@ -49,21 +50,12 @@
     ruleSaving = false;
     ruleText = `${kind === 'allow' ? '@@' : ''}||${domain}^`;
     ruleDialog = { kind, entry, domain };
-    await tick();
-    ruleInput?.focus();
   }
 
   function closeRuleDialog() {
     if (ruleSaving) return;
     ruleDialog = null;
     ruleError = '';
-  }
-
-  function onRuleDialogKey(event) {
-    if (ruleDialog && event.key === 'Escape' && !ruleSaving) {
-      event.preventDefault();
-      closeRuleDialog();
-    }
   }
 
   async function saveRule(event) {
@@ -383,24 +375,14 @@
 
 <QueryLogSettings open={settingsOpen} onclose={() => (settingsOpen = false)} onsaved={onSettingsSaved} />
 
-<svelte:window onkeydown={onRuleDialogKey} />
-
 {#if ruleDialog}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeRuleDialog();
-    }}
+  <Modal
+    labelledBy="ql-rule-title"
+    describedBy="ql-rule-desc"
+    initialFocus={ruleInput}
+    onclose={closeRuleDialog}
   >
-    <div
-      class="dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ql-rule-title"
-      aria-describedby="ql-rule-desc"
-    >
-      <form onsubmit={saveRule} class="stack" style="gap: 0.9rem" novalidate>
+    <form onsubmit={saveRule} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="ql-rule-title">
             {ruleDialog.kind === 'allow' ? 'Allow domain' : 'Block domain'}
@@ -473,9 +455,8 @@
             {ruleSaving ? 'Saving…' : 'Save rule'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}
 
 <style>

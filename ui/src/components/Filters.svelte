@@ -3,6 +3,8 @@
   import { sectionById } from '../lib/sections.js';
   import { dnsApi } from '../lib/apiDns.js';
   import Icon from '../lib/Icon.svelte';
+  import SegTabs from '../lib/SegTabs.svelte';
+  import Switch from '../lib/Switch.svelte';
   import PageHeader from './PageHeader.svelte';
   import {
     apiFilters,
@@ -124,6 +126,7 @@
   const anyInstalling = $derived(Object.keys(installing).length > 0);
   const allowPreview = $derived(previewAllowEntry(newAllowText));
   const savedModeLabel = $derived(modeLabel(blocking.mode));
+  const tabTabs = $derived(TABS.map((t) => ({ ...t, count: tabCount(t.id) })));
 
   function messageOf(error) {
     return (error && error.message) || 'Request failed.';
@@ -143,23 +146,6 @@
     if (id === 'rules') return loaded.rules ? String(blockRules.length) : '';
     if (id === 'allow') return loaded.rules ? String(allowRules.length) : '';
     return '';
-  }
-
-  function selectTab(id) {
-    tab = id;
-  }
-
-  function onTabKey(event, index) {
-    let next = null;
-    if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length;
-    else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = TABS.length - 1;
-    if (next === null) return;
-    event.preventDefault();
-    const id = TABS[next].id;
-    selectTab(id);
-    document.getElementById(`filters-tab-${id}`)?.focus();
   }
 
   async function loadAll() {
@@ -567,16 +553,13 @@
         {@const editing = editId === rule.id}
         {@const isAllow = rule.kind === 'allow'}
         <li class="rule-row" class:is-off={!rule.enabled} class:is-editing={editing}>
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            aria-checked={rule.enabled}
-            aria-label={`${rule.enabled ? 'Disable' : 'Enable'} ${isAllow ? 'allow' : 'block'} rule ${rule.text}`}
-            aria-busy={busy === 'toggle' ? 'true' : 'false'}
+          <Switch
+            checked={rule.enabled}
+            label={`${rule.enabled ? 'Disable' : 'Enable'} ${isAllow ? 'allow' : 'block'} rule ${rule.text}`}
+            busy={busy === 'toggle'}
             disabled={Boolean(busy) || editing}
-            onclick={() => toggleRule(rule)}
-          ></button>
+            onchange={() => toggleRule(rule)}
+          />
           {#if editing}
             <input
               type="text"
@@ -667,26 +650,15 @@
     {/snippet}
   </PageHeader>
 
-  <div class="seg filters-tabs" role="tablist" aria-label="Filter sections">
-    {#each TABS as t, i (t.id)}
-      {@const count = tabCount(t.id)}
-      <button
-        type="button"
-        role="tab"
-        id={`filters-tab-${t.id}`}
-        aria-selected={tab === t.id ? 'true' : 'false'}
-        aria-controls={`filters-panel-${t.id}`}
-        tabindex={tab === t.id ? 0 : -1}
-        onclick={() => selectTab(t.id)}
-        onkeydown={(event) => onTabKey(event, i)}
-      >
-        <span>{t.label}</span>
-        {#if count !== ''}
-          <span class="tab-count">{count}</span>
-        {/if}
-      </button>
-    {/each}
-  </div>
+  <SegTabs
+    tabs={tabTabs}
+    active={tab}
+    onselect={(id) => (tab = id)}
+    ariaLabel="Filter sections"
+    idPrefix="filters-tab"
+    panelPrefix="filters-panel"
+    class="filters-tabs"
+  />
 
   {#if tab === 'presets'}
     <div
@@ -1377,46 +1349,6 @@
 </div>
 
 <style>
-  .filters-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    width: fit-content;
-    max-width: 100%;
-  }
-
-  .filters-tabs button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.35rem;
-    flex: 1 1 auto;
-  }
-
-  .filters-tabs button[aria-selected='true'] {
-    background: var(--surface);
-    color: var(--accent-ink);
-    box-shadow:
-      var(--shadow-sm),
-      inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
-  }
-
-  .tab-count {
-    display: inline-block;
-    padding: 0.02rem 0.36rem;
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 0.68rem;
-    font-weight: 650;
-    line-height: 1.45;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .filters-tabs button[aria-selected='true'] .tab-count {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
-
   .card-head p {
     margin-top: 0.18rem;
     line-height: 1.45;
@@ -1638,7 +1570,7 @@
     border-color: var(--border);
   }
 
-  .rule-row > .switch {
+  .rule-row > :global(.switch) {
     grid-area: switch;
   }
 
@@ -1970,18 +1902,6 @@
   }
 
   @media (max-width: 640px) {
-    .filters-tabs {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      width: 100%;
-    }
-
-    .filters-tabs button {
-      width: 100%;
-      padding-left: 0.5rem;
-      padding-right: 0.5rem;
-    }
-
     .preset-grid {
       grid-template-columns: 1fr;
     }

@@ -5,6 +5,8 @@
   import { categoryLabel, categoryIcon, categoryTone, monogram } from '../lib/serviceMeta.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
+  import Switch from '../lib/Switch.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const meta = sectionById('services');
@@ -250,19 +252,7 @@
     }
   }
 
-  function onKeydown(event) {
-    if (event.key === 'Escape' && schedService) {
-      event.preventDefault();
-      closeSchedule();
-    }
-  }
-
-  $effect(() => {
-    if (schedService) schedFirstInput?.focus();
-  });
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <div class="stack">
   <PageHeader title={meta.title} subtitle={meta.subtitle}>
@@ -379,16 +369,13 @@
                         <span>{fmtInt(s.domainCount)} {s.domainCount === 1 ? 'domain' : 'domains'}</span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      class="switch"
-                      role="switch"
-                      aria-checked={on}
-                      aria-label={`Block ${s.name}`}
-                      aria-busy={busyId === s.id}
+                    <Switch
+                      checked={on}
+                      label={`Block ${s.name}`}
+                      busy={busyId === s.id}
                       disabled={busyId !== null}
-                      onclick={() => toggleService(s)}
-                    ></button>
+                      onchange={() => toggleService(s)}
+                    />
                   </div>
                   <div class="svc-foot">
                     <span class="svc-sched" class:muted={!on}>
@@ -430,15 +417,8 @@
 </div>
 
 {#if schedService}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeSchedule();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="svc-sched-title">
-      <form onsubmit={applySchedule} class="stack" style="gap: 0.9rem" novalidate>
+  <Modal labelledBy="svc-sched-title" initialFocus={schedFirstInput} onclose={closeSchedule}>
+    <form onsubmit={applySchedule} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="svc-sched-title">Schedule: {schedService.name}</h2>
           <p class="small muted" style="margin-top: 0.25rem">
@@ -528,7 +508,6 @@
             {schedSaving ? 'Saving…' : 'Apply'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}

@@ -2,6 +2,9 @@
   import { onMount } from 'svelte';
   import { dnsApi } from '../lib/apiDns.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
+  import SegTabs from '../lib/SegTabs.svelte';
+  import Switch from '../lib/Switch.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const TABS = [
@@ -190,17 +193,6 @@
     reloadAll();
   });
 
-  $effect(() => {
-    if (rewriteDialog) rewriteFirstInput?.focus();
-  });
-
-  function onWindowKeydown(event) {
-    if (event.key === 'Escape' && rewriteDialog && !rewriteSaving) {
-      event.preventDefault();
-      closeRewriteDialog();
-    }
-  }
-
   function moveItem(list, index, delta) {
     const target = index + delta;
     if (target < 0 || target >= list.length) return;
@@ -289,8 +281,6 @@
     }
   }
 </script>
-
-<svelte:window onkeydown={onWindowKeydown} />
 
 {#snippet simpleList(items, label, placeholder, addText)}
   <div class="list-rows">
@@ -421,17 +411,15 @@
     {/snippet}
   </PageHeader>
 
-  <div class="seg dns-tabs" role="group" aria-label="DNS sections">
-    {#each TABS as t (t.id)}
-      <button
-        type="button"
-        aria-pressed={activeTab === t.id}
-        onclick={() => (activeTab = t.id)}
-      >
-        {t.label}
-      </button>
-    {/each}
-  </div>
+  <SegTabs
+    tabs={TABS}
+    active={activeTab}
+    onselect={(id) => (activeTab = id)}
+    ariaLabel="DNS sections"
+    idPrefix="dns-tab"
+    panelPrefix="dns-panel"
+    class="dns-tabs"
+  />
 
   {#if activeTab === 'resolver' || activeTab === 'access'}
     {#if dnsLoading && !dnsLoaded}
@@ -465,7 +453,7 @@
       {/if}
 
       {#if activeTab === 'resolver'}
-        <div class="stack">
+        <div class="stack" role="tabpanel" id="dns-panel-resolver" aria-labelledby="dns-tab-resolver">
           <section class="card stack">
             <div class="card-head">
               <h2 class="card-title"><Icon name="server" size={17} /> Upstreams</h2>
@@ -631,15 +619,12 @@
               <h2 class="card-title"><Icon name="database" size={17} /> Cache</h2>
               <div class="switch-wrap">
                 <span class="small muted">{form.cache.enabled ? 'Enabled' : 'Disabled'}</span>
-                <button
-                  type="button"
-                  class="switch"
-                  role="switch"
-                  aria-checked={form.cache.enabled}
-                  aria-label="Enable DNS cache"
+                <Switch
+                  checked={form.cache.enabled}
+                  label="Enable DNS cache"
                   disabled={dnsSaving}
-                  onclick={() => (form.cache.enabled = !form.cache.enabled)}
-                ></button>
+                  onchange={(next) => (form.cache.enabled = next)}
+                />
               </div>
             </div>
             <p class="small muted">
@@ -700,21 +685,18 @@
               </div>
               <div class="switch-wrap">
                 <span class="small muted">{form.enableIpv6 ? 'Enabled' : 'Disabled'}</span>
-                <button
-                  type="button"
-                  class="switch"
-                  role="switch"
-                  aria-checked={form.enableIpv6}
-                  aria-label="Enable IPv6 (AAAA) responses"
+                <Switch
+                  checked={form.enableIpv6}
+                  label="Enable IPv6 (AAAA) responses"
                   disabled={dnsSaving}
-                  onclick={() => (form.enableIpv6 = !form.enableIpv6)}
-                ></button>
+                  onchange={(next) => (form.enableIpv6 = next)}
+                />
               </div>
             </div>
           </section>
         </div>
       {:else}
-        <div class="stack">
+        <div class="stack" role="tabpanel" id="dns-panel-access" aria-labelledby="dns-tab-access">
           <section class="card stack">
             <div class="card-head">
               <h2 class="card-title"><Icon name="clients" size={17} /> Client access</h2>
@@ -745,15 +727,12 @@
               <h2 class="card-title"><Icon name="gauge" size={17} /> Rate limiting</h2>
               <div class="switch-wrap">
                 <span class="small muted">{form.rateLimit.enabled ? 'Enabled' : 'Disabled'}</span>
-                <button
-                  type="button"
-                  class="switch"
-                  role="switch"
-                  aria-checked={form.rateLimit.enabled}
-                  aria-label="Enable rate limiting"
+                <Switch
+                  checked={form.rateLimit.enabled}
+                  label="Enable rate limiting"
                   disabled={dnsSaving}
-                  onclick={() => (form.rateLimit.enabled = !form.rateLimit.enabled)}
-                ></button>
+                  onchange={(next) => (form.rateLimit.enabled = next)}
+                />
               </div>
             </div>
             <p class="small muted">
@@ -793,16 +772,12 @@
                 <span class="small muted">
                   {form.rebindingProtection.enabled ? 'Enabled' : 'Disabled'}
                 </span>
-                <button
-                  type="button"
-                  class="switch"
-                  role="switch"
-                  aria-checked={form.rebindingProtection.enabled}
-                  aria-label="Enable DNS rebinding protection"
+                <Switch
+                  checked={form.rebindingProtection.enabled}
+                  label="Enable DNS rebinding protection"
                   disabled={dnsSaving}
-                  onclick={() =>
-                    (form.rebindingProtection.enabled = !form.rebindingProtection.enabled)}
-                ></button>
+                  onchange={(next) => (form.rebindingProtection.enabled = next)}
+                />
               </div>
             </div>
             <p class="small muted">
@@ -820,7 +795,7 @@
       {/if}
     {/if}
   {:else if activeTab === 'rewrites'}
-    <div class="stack">
+    <div class="stack" role="tabpanel" id="dns-panel-rewrites" aria-labelledby="dns-tab-rewrites">
       {#if rewritesLoading && !rewritesLoaded}
         <div class="card">
           <div class="loading">Loading rewrites…</div>
@@ -937,20 +912,8 @@
 </div>
 
 {#if rewriteDialog}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeRewriteDialog();
-    }}
-  >
-    <div
-      class="dialog rewrite-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="rewrite-dialog-title"
-    >
-      <form class="stack rewrite-form" onsubmit={submitRewrite} novalidate>
+  <Modal labelledBy="rewrite-dialog-title" initialFocus={rewriteFirstInput} onclose={closeRewriteDialog}>
+    <form class="stack rewrite-form" onsubmit={submitRewrite} novalidate>
         <div>
           <h2 id="rewrite-dialog-title">
             {rewriteDialog.mode === 'edit' ? 'Edit rewrite' : 'Add rewrite'}
@@ -1025,9 +988,8 @@
                 : 'Add rewrite'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}
 
 <style>
@@ -1048,11 +1010,6 @@
 
   .card-title :global(.icon) {
     color: var(--accent-ink);
-  }
-
-  .dns-tabs {
-    align-self: flex-start;
-    max-width: 100%;
   }
 
   .list-rows {
@@ -1248,12 +1205,6 @@
   }
 
   @media (max-width: 640px) {
-    .dns-tabs {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      width: 100%;
-    }
-
     .domain-row {
       grid-template-columns: minmax(0, 1fr) auto;
     }
