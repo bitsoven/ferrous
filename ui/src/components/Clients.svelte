@@ -1,10 +1,11 @@
 <script>
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import { fmtInt, fmtPauseUntil } from '../lib/format.js';
   import { categoryLabel } from '../lib/serviceMeta.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const meta = sectionById('clients');
@@ -337,17 +338,12 @@
     pauseMinutesInput = 60;
     pauseError = '';
     pauseSaving = false;
-    tick().then(() => pauseFirstInput?.focus());
   }
 
   function closePauseModal() {
     if (pauseSaving) return;
     pauseTarget = null;
     pauseError = '';
-  }
-
-  function onkeydown(event) {
-    if (pauseTarget && event.key === 'Escape') closePauseModal();
   }
 
   async function submitTimedPause(event) {
@@ -972,18 +968,9 @@
   </div>
 </div>
 
-<svelte:window {onkeydown} />
-
 {#if pauseTarget}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closePauseModal();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pause-client-title">
-      <form onsubmit={submitTimedPause} class="stack" style="gap: 0.9rem" novalidate>
+  <Modal labelledBy="pause-client-title" initialFocus={pauseFirstInput} onclose={closePauseModal}>
+    <form onsubmit={submitTimedPause} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="pause-client-title">Pause {pauseTarget.name || pauseTarget.ip}</h2>
           <p class="small muted" style="margin-top: 0.25rem">
@@ -1035,9 +1022,8 @@
             {pauseSaving ? 'Pausing…' : 'Pause client'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}
 
 <style>

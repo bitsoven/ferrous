@@ -5,6 +5,7 @@
   import { fmtInt, fmtPercent, fmtRelativeTime, fmtShortDateTime, fmtTime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
   import DeviceIcon from '../lib/DeviceIcon.svelte';
   import PageHeader from './PageHeader.svelte';
 
@@ -192,27 +193,7 @@
     }
   }
 
-  function onKeydown(event) {
-    if (event.key !== 'Escape') return;
-    if (clientDevice) {
-      event.preventDefault();
-      closeCreateClient();
-    } else if (editDevice) {
-      event.preventDefault();
-      closeEdit();
-    }
-  }
-
-  $effect(() => {
-    if (editDevice) editFirstInput?.focus();
-  });
-
-  $effect(() => {
-    if (clientDevice) clientFirstInput?.focus();
-  });
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <div class="stack">
   <PageHeader title={meta.title} subtitle={meta.subtitle}>
@@ -440,15 +421,8 @@
 </div>
 
 {#if editDevice}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeEdit();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="device-edit-title">
-      <form onsubmit={saveEdit} class="stack" style="gap: 0.9rem" novalidate>
+  <Modal labelledBy="device-edit-title" initialFocus={editFirstInput} onclose={closeEdit}>
+    <form onsubmit={saveEdit} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="device-edit-title">Edit device</h2>
           <p class="small muted break" style="margin-top: 0.25rem">{displayName(editDevice)}</p>
@@ -526,21 +500,13 @@
             {editSaving ? 'Saving…' : 'Save changes'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}
 
 {#if clientDevice}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeCreateClient();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="device-client-title">
-      <form onsubmit={createClient} class="stack" style="gap: 0.9rem" novalidate>
+  <Modal labelledBy="device-client-title" initialFocus={clientFirstInput} onclose={closeCreateClient}>
+    <form onsubmit={createClient} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="device-client-title">Create client</h2>
           <p class="small muted" style="margin-top: 0.25rem">
@@ -586,7 +552,6 @@
             {clientSaving ? 'Creating…' : 'Create client'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
+    </form>
+  </Modal>
 {/if}

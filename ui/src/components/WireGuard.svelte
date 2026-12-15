@@ -4,6 +4,7 @@
   import { fmtInt } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const meta = sectionById('wireguard');
@@ -38,6 +39,7 @@
   // Holds the one-time private key and profile only while the dialog is open.
   let created = $state(null);
   let closeBtn = $state(null);
+  let addPeerBtn = $state(null);
   let copiedKey = $state('');
   let copyError = $state('');
   let copyTimer = null;
@@ -58,10 +60,6 @@
 
   onMount(() => {
     load();
-  });
-
-  $effect(() => {
-    if (created) closeBtn?.focus();
   });
 
   function mergePeer(prev, updated) {
@@ -129,13 +127,6 @@
       copyTimer = null;
     }
     load();
-  }
-
-  function onKeydown(event) {
-    if (created && event.key === 'Escape') {
-      event.preventDefault();
-      closeDialog();
-    }
   }
 
   async function copy(text, key) {
@@ -295,8 +286,6 @@
     return key.length <= 22 ? key : `${key.slice(0, 10)}…${key.slice(-6)}`;
   }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 {#snippet settingsForm()}
   <form class="form-grid wg-form" onsubmit={onEdit}>
@@ -572,7 +561,7 @@
               bind:value={endpoint}
             />
           </label>
-          <button type="submit" class="btn btn-primary" disabled={saving}>
+          <button type="submit" class="btn btn-primary" bind:this={addPeerBtn} disabled={saving}>
             {saving ? 'Adding…' : 'Add peer'}
           </button>
         </form>
@@ -684,19 +673,13 @@
 </div>
 
 {#if created}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeDialog();
-    }}
+  <Modal
+    size="wide"
+    labelledBy="wg-created-title"
+    initialFocus={closeBtn}
+    returnFocus={addPeerBtn}
+    onclose={closeDialog}
   >
-    <div
-      class="dialog wg-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="wg-created-title"
-    >
       <h2 id="wg-created-title">
         Peer created{created.peer ? `: ${created.peer.name || created.peer.tunnelIp}` : ''}
       </h2>
@@ -712,7 +695,7 @@
         <div class="alert alert-error" role="alert">{copyError}</div>
       {/if}
 
-      <div class="wg-key">
+      <div class="wg-key wg-dialog-key">
         <div class="row spread" style="gap: 0.5rem">
           <h3>Private key</h3>
           {#if created.privateKey}
@@ -735,7 +718,7 @@
         {/if}
       </div>
 
-      <div class="wg-key">
+      <div class="wg-key wg-dialog-key">
         <div class="row spread" style="gap: 0.5rem">
           <h3>Client profile</h3>
           {#if created.clientConfig}
@@ -766,8 +749,7 @@
           I saved it — close
         </button>
       </div>
-    </div>
-  </div>
+  </Modal>
 {/if}
 
 <style>
@@ -828,15 +810,11 @@
     max-width: 100%;
   }
 
-  .wg-dialog {
-    width: min(640px, 100%);
-  }
-
-  .wg-dialog .wg-key {
+  .wg-key.wg-dialog-key {
     margin-top: 0;
   }
 
-  .wg-dialog h3 {
+  .wg-key h3 {
     font-size: 0.7rem;
     font-weight: 650;
     text-transform: uppercase;

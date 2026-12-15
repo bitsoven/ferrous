@@ -1,5 +1,6 @@
 <script>
   import { api } from '../lib/api.js';
+  import Modal from '../lib/Modal.svelte';
 
   let { open = false, onclose } = $props();
 
@@ -19,13 +20,8 @@
       error = '';
       done = '';
       busy = false;
-      firstInput?.focus();
     }
   });
-
-  function onkeydown(event) {
-    if (open && event.key === 'Escape') onclose?.();
-  }
 
   async function submit(event) {
     event.preventDefault();
@@ -59,18 +55,8 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
-
-{#if open}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) onclose?.();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="password-title">
-      <form onsubmit={submit} class="stack" style="gap: 0.9rem" novalidate>
+<Modal {open} labelledBy="password-title" initialFocus={firstInput} {onclose}>
+  <form onsubmit={submit} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="password-title">Change password</h2>
           <p class="small muted" style="margin-top: 0.25rem">
@@ -131,7 +117,5 @@
             {busy ? 'Saving…' : 'Change password'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
-{/if}
+  </form>
+</Modal>

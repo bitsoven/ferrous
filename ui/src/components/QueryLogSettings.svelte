@@ -1,6 +1,6 @@
 <script>
-  import { tick } from 'svelte';
   import { api } from '../lib/api.js';
+  import Modal from '../lib/Modal.svelte';
 
   let { open = false, onclose, onsaved } = $props();
 
@@ -26,8 +26,6 @@
       if (mine !== seq) return;
       retentionDays = settings.retentionDays;
       anonymizeClients = settings.anonymizeClients;
-      await tick();
-      if (mine === seq) firstInput?.focus();
     } catch (e) {
       if (mine !== seq) return;
       error = e.message || 'Could not load log settings.';
@@ -36,8 +34,8 @@
     }
   }
 
-  function onkeydown(event) {
-    if (open && event.key === 'Escape' && !saving) onclose?.();
+  function dismiss() {
+    if (!saving) onclose?.();
   }
 
   async function submit(event) {
@@ -65,18 +63,8 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
-
-{#if open}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget && !saving) onclose?.();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="log-settings-title">
-      <form onsubmit={submit} class="stack" style="gap: 0.9rem" novalidate>
+<Modal {open} labelledBy="log-settings-title" initialFocus={firstInput} onclose={dismiss}>
+  <form onsubmit={submit} class="stack" style="gap: 0.9rem" novalidate>
         <div>
           <h2 id="log-settings-title">Query log settings</h2>
           <p class="small muted" style="margin-top: 0.25rem">
@@ -129,14 +117,12 @@
         {/if}
 
         <div class="dialog-foot">
-          <button type="button" class="btn" onclick={() => onclose?.()} disabled={saving}>
+          <button type="button" class="btn" onclick={dismiss} disabled={saving}>
             Close
           </button>
           <button type="submit" class="btn btn-primary" disabled={saving || loading}>
             {saving ? 'Saving…' : 'Save settings'}
           </button>
         </div>
-      </form>
-    </div>
-  </div>
-{/if}
+  </form>
+</Modal>

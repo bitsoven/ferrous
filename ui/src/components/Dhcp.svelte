@@ -4,6 +4,8 @@
   import { fmtTime, fmtUptime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
+  import Modal from '../lib/Modal.svelte';
+  import Switch from '../lib/Switch.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const meta = sectionById('dhcp');
@@ -116,10 +118,6 @@
 
   onMount(() => {
     loadInitial();
-  });
-
-  $effect(() => {
-    if (modalOpen) macInput?.focus();
   });
 
   const status = $derived.by(() => {
@@ -239,13 +237,6 @@
     modalError = '';
   }
 
-  function onModalKeydown(event) {
-    if (modalOpen && event.key === 'Escape') {
-      event.preventDefault();
-      closeModal();
-    }
-  }
-
   async function submitModal(event) {
     event.preventDefault();
     if (modalSaving) return;
@@ -296,8 +287,6 @@
     }
   }
 </script>
-
-<svelte:window onkeydown={onModalKeydown} />
 
 <div class="stack">
   <PageHeader title={meta.title} subtitle={meta.subtitle}>
@@ -393,16 +382,13 @@
 
       <form class="dhcp-form" onsubmit={saveSettings} novalidate>
         <div class="toggle-row">
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            aria-checked={form.enabled}
-            aria-labelledby="dhcp-enabled-label"
-            aria-describedby="dhcp-enabled-hint"
+          <Switch
+            checked={form.enabled}
+            labelledby="dhcp-enabled-label"
+            describedby="dhcp-enabled-hint"
             disabled={saving}
-            onclick={() => (form.enabled = !form.enabled)}
-          ></button>
+            onchange={(next) => (form.enabled = next)}
+          />
           <div class="toggle-copy">
             <strong id="dhcp-enabled-label">Enable DHCP server</strong>
             <p id="dhcp-enabled-hint" class="small muted">
@@ -712,14 +698,7 @@
 </div>
 
 {#if modalOpen}
-  <div
-    class="overlay"
-    role="presentation"
-    onclick={(event) => {
-      if (event.target === event.currentTarget) closeModal();
-    }}
-  >
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dhcp-static-title">
+  <Modal labelledBy="dhcp-static-title" initialFocus={macInput} onclose={closeModal}>
       <h2 id="dhcp-static-title">
         {modalId === null ? 'Add static lease' : 'Edit static lease'}
       </h2>
@@ -796,8 +775,7 @@
           </button>
         </div>
       </form>
-    </div>
-  </div>
+  </Modal>
 {/if}
 
 <style>
@@ -890,7 +868,7 @@
     border-radius: 11px;
   }
 
-  .toggle-row .switch {
+  .toggle-row :global(.switch) {
     margin-top: 0.1rem;
   }
 
@@ -1031,6 +1009,32 @@
     .table-wrap table.leases-table,
     .table-wrap table.statics-table {
       min-width: 0;
+    }
+
+    .table-wrap table.leases-table th,
+    .table-wrap table.leases-table td,
+    .table-wrap table.statics-table th,
+    .table-wrap table.statics-table td {
+      padding-left: 0.3rem;
+      padding-right: 0.3rem;
+    }
+
+    .table-wrap table.statics-table .mac-cell,
+    .table-wrap table.statics-table .cell-mono,
+    .table-wrap table.leases-table .cell-mono {
+      font-size: 0.72rem;
+    }
+
+    .table-wrap table.statics-table .action-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.3rem;
+    }
+
+    .table-wrap table.statics-table .action-row .btn {
+      padding-left: 0.45rem;
+      padding-right: 0.45rem;
+      font-size: 0.78rem;
     }
 
     .mac-cell {
