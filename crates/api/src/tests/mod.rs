@@ -1,11 +1,14 @@
 mod auth;
+mod blocking;
 mod clients;
 mod devices;
 mod error;
 mod fake;
 mod guardian;
 mod lists;
+mod presets;
 mod query;
+mod rules;
 mod server;
 mod services;
 mod session;

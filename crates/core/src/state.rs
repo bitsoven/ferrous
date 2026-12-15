@@ -10,11 +10,14 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
 
+mod blocking;
 mod clients;
 mod devices;
+mod rules;
 mod services;
 
 pub use devices::DeviceMeta;
+pub use rules::RuleRow;
 pub use services::ServiceBlockRow;
 
 use crate::error::{Error, Result};
@@ -108,6 +111,8 @@ impl Store {
             .map_err(sql_error)?;
         crate::guardian_store::migrate(&conn).map_err(sql_error)?;
         services::migrate(&conn).map_err(sql_error)?;
+        rules::migrate(&conn).map_err(sql_error)?;
+        blocking::migrate(&conn).map_err(sql_error)?;
         crate::auth_store::migrate(&conn).map_err(sql_error)?;
         crate::wg_store::migrate(&conn).map_err(sql_error)?;
         devices::migrate(&conn).map_err(sql_error)?;

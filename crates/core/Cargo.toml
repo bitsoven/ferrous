@@ -17,6 +17,7 @@ getrandom.workspace = true
 ferrous-blocklist.workspace = true
 hickory-proto.workspace = true
 hickory-server.workspace = true
+ipnet.workspace = true
 lru.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true

@@ -1,12 +1,13 @@
 use async_trait::async_trait;
 
 use crate::{
-    ApiError, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
-    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
-    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ApiError, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
+    DevicePatch, DeviceView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList,
+    NewQuota, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage, QueryLogQuery,
+    QuotaPatch, QuotaView, RulePatch, RuleView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -77,4 +78,11 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError>;
+    async fn rules(&self) -> Result<Vec<RuleView>, ApiError>;
+    async fn add_rule(&self, new: NewRule) -> Result<RuleView, ApiError>;
+    async fn patch_rule(&self, id: i64, patch: RulePatch) -> Result<RuleView, ApiError>;
+    async fn delete_rule(&self, id: i64) -> Result<(), ApiError>;
+    async fn presets(&self) -> Result<Vec<PresetView>, ApiError>;
+    async fn blocking(&self) -> Result<BlockingView, ApiError>;
+    async fn set_blocking(&self, update: BlockingUpdate) -> Result<BlockingView, ApiError>;
 }

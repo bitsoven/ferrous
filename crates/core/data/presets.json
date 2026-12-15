@@ -1,0 +1,146 @@
+[
+  {
+    "id": "adguard-dns",
+    "name": "AdGuard DNS filter",
+    "description": "General-purpose ad and tracker blocking list maintained by AdGuard (combined DNS filtering rules).",
+    "category": "ads",
+    "url": "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "stevenblack-unified",
+    "name": "StevenBlack unified hosts",
+    "description": "The classic combined adware, malware and tracker hosts list.",
+    "category": "ads",
+    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+    "format": "hosts"
+  },
+  {
+    "id": "oisd-small",
+    "name": "OISD small",
+    "description": "Balanced ad and tracker blocklist from the OISD project, tuned to avoid breakage.",
+    "category": "ads",
+    "url": "https://small.oisd.nl/",
+    "format": "auto"
+  },
+  {
+    "id": "oisd-big",
+    "name": "OISD big",
+    "description": "Large OISD blocklist for stricter ad and tracker filtering.",
+    "category": "ads",
+    "url": "https://big.oisd.nl/",
+    "format": "auto"
+  },
+  {
+    "id": "hagezi-multi",
+    "name": "HaGeZi Multi",
+    "description": "HaGeZi's all-round DNS blocklist covering ads, trackers and annoyances.",
+    "category": "ads",
+    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "adguard-tracking",
+    "name": "AdGuard Tracking Protection",
+    "description": "AdGuard's dedicated tracking and spyware domain filter.",
+    "category": "tracking",
+    "url": "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_3_Spyware/filter.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "easyprivacy",
+    "name": "EasyPrivacy",
+    "description": "The EasyList community's tracking-protection list.",
+    "category": "tracking",
+    "url": "https://easylist.to/easylist/easyprivacy.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "peter-lowe",
+    "name": "Peter Lowe's ad and tracking servers",
+    "description": "Long-running hosts list of ad and tracking servers.",
+    "category": "tracking",
+    "url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+    "format": "hosts"
+  },
+  {
+    "id": "stevenblack-fakenews",
+    "name": "StevenBlack fake news",
+    "description": "StevenBlack hosts variant focused on fake-news and disinformation domains.",
+    "category": "security",
+    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews/hosts",
+    "format": "hosts"
+  },
+  {
+    "id": "phishing-army",
+    "name": "Phishing Army",
+    "description": "Community phishing blocklist aggregated from public phishing intelligence feeds.",
+    "category": "security",
+    "url": "https://phishing.army/download/phishing_army_blocklist_extended.txt",
+    "format": "plain"
+  },
+  {
+    "id": "urlhaus",
+    "name": "URLhaus malicious hosts",
+    "description": "Malware distribution hosts from abuse.ch URLhaus, published through the malware-filter mirror.",
+    "category": "security",
+    "url": "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
+    "format": "hosts"
+  },
+  {
+    "id": "hagezi-tif",
+    "name": "HaGeZi Threat Intelligence Feeds",
+    "description": "HaGeZi's malware, phishing and scam domain feed collection.",
+    "category": "security",
+    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "stevenblack-porn",
+    "name": "StevenBlack porn",
+    "description": "StevenBlack hosts variant blocking adult domains.",
+    "category": "adult",
+    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts",
+    "format": "hosts"
+  },
+  {
+    "id": "oisd-nsfw",
+    "name": "OISD NSFW",
+    "description": "OISD's dedicated adult-content blocklist.",
+    "category": "adult",
+    "url": "https://nsfw.oisd.nl/",
+    "format": "auto"
+  },
+  {
+    "id": "hagezi-nsfw",
+    "name": "HaGeZi NSFW",
+    "description": "HaGeZi's adult-content DNS blocklist.",
+    "category": "adult",
+    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/nsfw.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "stevenblack-gambling",
+    "name": "StevenBlack gambling",
+    "description": "StevenBlack hosts variant blocking gambling domains.",
+    "category": "gambling",
+    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts",
+    "format": "hosts"
+  },
+  {
+    "id": "hagezi-gambling",
+    "name": "HaGeZi Gambling",
+    "description": "HaGeZi's gambling and betting domain blocklist.",
+    "category": "gambling",
+    "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/gambling.txt",
+    "format": "adblock"
+  },
+  {
+    "id": "stevenblack-social",
+    "name": "StevenBlack social",
+    "description": "StevenBlack hosts variant blocking social-network domains.",
+    "category": "social",
+    "url": "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social/hosts",
+    "format": "hosts"
+  }
+]

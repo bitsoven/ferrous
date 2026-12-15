@@ -26,6 +26,7 @@ use views::{api, client_view, count_item, day_stat, list_view};
 mod auth;
 mod devices;
 mod guardian;
+mod rules;
 mod services;
 mod update;
 mod views;
@@ -476,6 +477,41 @@ impl Backend for ApiBackend {
         update: ferrous_api::WireguardSettingsUpdate,
     ) -> Result<ferrous_api::WireguardView, ApiError> {
         self.update_wireguard_settings_api(update).await
+    }
+
+    async fn rules(&self) -> Result<Vec<ferrous_api::RuleView>, ApiError> {
+        self.rules_api().await
+    }
+
+    async fn add_rule(&self, new: ferrous_api::NewRule) -> Result<ferrous_api::RuleView, ApiError> {
+        self.add_rule_api(new).await
+    }
+
+    async fn patch_rule(
+        &self,
+        id: i64,
+        patch: ferrous_api::RulePatch,
+    ) -> Result<ferrous_api::RuleView, ApiError> {
+        self.patch_rule_api(id, patch).await
+    }
+
+    async fn delete_rule(&self, id: i64) -> Result<(), ApiError> {
+        self.delete_rule_api(id).await
+    }
+
+    async fn presets(&self) -> Result<Vec<ferrous_api::PresetView>, ApiError> {
+        self.presets_api().await
+    }
+
+    async fn blocking(&self) -> Result<ferrous_api::BlockingView, ApiError> {
+        self.blocking_api().await
+    }
+
+    async fn set_blocking(
+        &self,
+        update: ferrous_api::BlockingUpdate,
+    ) -> Result<ferrous_api::BlockingView, ApiError> {
+        self.set_blocking_api(update).await
     }
 }
 

@@ -7,6 +7,7 @@
 mod auth;
 mod auth_store;
 mod backend;
+mod blocking;
 mod cache;
 pub mod config;
 mod devices;
@@ -20,8 +21,10 @@ mod listeners;
 mod lists;
 mod logquery;
 mod migrate;
+mod presets;
 mod querylog;
 mod reply;
+mod rules;
 mod server;
 mod services;
 mod source;

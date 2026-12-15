@@ -12,7 +12,10 @@ use std::sync::{Arc, RwLock};
 use chrono::{DateTime, Local};
 use ferrous_api::ServiceSchedule;
 use ferrous_blocklist::{Engine, Verdict};
+use hickory_proto::rr::RecordType;
 
+use crate::blocking::BlockingSettings;
+use crate::rules::{RuleSet, RuleVerdict};
 use crate::services::schedule_active;
 
 #[derive(Clone, Debug, Default)]
@@ -43,6 +46,8 @@ pub(crate) enum Outcome {
     ServiceBlocked {
         service: String,
     },
+    /// A custom user block rule (`$important` included) matched.
+    RuleBlocked,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +64,10 @@ pub(crate) struct FilterState {
     /// Enabled clients with a services override, keyed by IP. Present with an
     /// empty set means "override with no blocked services".
     pub client_services: HashMap<IpAddr, HashSet<String>>,
+    /// User rules, recompiled after every API mutation.
+    pub rules: RuleSet,
+    /// How blocked queries are answered.
+    pub blocking: BlockingSettings,
 }
 
 #[derive(Debug)]
@@ -96,19 +105,21 @@ impl Filter {
     }
 
     /// Full classification for the query path at the current local time.
-    pub(crate) fn evaluate(&self, client: IpAddr, domain: &str) -> Outcome {
-        self.evaluate_at(client, domain, &Local::now())
+    pub(crate) fn evaluate(&self, client: IpAddr, domain: &str, qtype: RecordType) -> Outcome {
+        self.evaluate_at(client, domain, qtype, &Local::now())
     }
 
     /// Full classification for the query path with an injectable clock.
     ///
-    /// The global allowlist wins over everything. Active service blocks come
-    /// next, before lists (including list `@@` exceptions). Block-action list
-    /// matches take precedence over track-action matches.
+    /// Precedence is documented in [`crate::rules`]: `$important` custom blocks
+    /// first, then custom `@@` rules and the global allowlist, then ordinary
+    /// custom blocks, then service blocks and lists (including list `@@`
+    /// exceptions). Block-action list matches take precedence over track ones.
     pub(crate) fn evaluate_at(
         &self,
         client: IpAddr,
         domain: &str,
+        qtype: RecordType,
         now: &DateTime<Local>,
     ) -> Outcome {
         let guard = self
@@ -117,18 +128,53 @@ impl Filter {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let state = &*guard;
 
-        if state.allow.classify(domain) == Verdict::Allowed {
+        let rules = state.rules.evaluate(client, domain, qtype);
+        if rules == RuleVerdict::ImportantBlock {
+            return Outcome::RuleBlocked;
+        }
+        if rules == RuleVerdict::Allow || state.allow.classify(domain) == Verdict::Allowed {
             return Outcome::Allowed;
+        }
+        if rules == RuleVerdict::Block {
+            return Outcome::RuleBlocked;
         }
 
         if let Some(service) = state.active_service(client, domain, now) {
             return Outcome::ServiceBlocked { service };
         }
 
-        let assigned = state.clients.get(&client);
+        state.evaluate_lists(client, domain)
+    }
+
+    /// Blocklist verdict only; track-list matches report `Unlisted`.
+    #[cfg(test)]
+    pub fn classify(&self, client: IpAddr, domain: &str) -> Verdict {
+        match self.evaluate(client, domain, RecordType::A) {
+            Outcome::Allowed => Verdict::Allowed,
+            Outcome::Blocked { .. } | Outcome::ServiceBlocked { .. } | Outcome::RuleBlocked => {
+                Verdict::Blocked
+            }
+            Outcome::Unlisted | Outcome::Tracked { .. } => Verdict::Unlisted,
+        }
+    }
+
+    /// Snapshot of the block-response settings, read by the reply builder.
+    pub(crate) fn blocking(&self) -> BlockingSettings {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .blocking
+    }
+}
+
+impl FilterState {
+    /// Applies the client's assigned lists. A list `@@` exception wins; the
+    /// first block-action match beats track-action matches.
+    fn evaluate_lists(&self, client: IpAddr, domain: &str) -> Outcome {
+        let assigned = self.clients.get(&client);
         let mut blocked: Option<String> = None;
         let mut tracked: Option<String> = None;
-        for list in &state.lists {
+        for list in &self.lists {
             let applies = match assigned {
                 Some(ids) => ids.contains(&list.id),
                 None => true,
@@ -165,18 +211,6 @@ impl Filter {
         }
     }
 
-    /// Blocklist verdict only; track-list matches report `Unlisted`.
-    #[cfg(test)]
-    pub fn classify(&self, client: IpAddr, domain: &str) -> Verdict {
-        match self.evaluate(client, domain) {
-            Outcome::Allowed => Verdict::Allowed,
-            Outcome::Blocked { .. } | Outcome::ServiceBlocked { .. } => Verdict::Blocked,
-            Outcome::Unlisted | Outcome::Tracked { .. } => Verdict::Unlisted,
-        }
-    }
-}
-
-impl FilterState {
     /// Returns the id of the first active service blocking `domain` for
     /// `client`. Override clients use only their custom set, always on;
     /// other clients use the global set at its local-time schedules.

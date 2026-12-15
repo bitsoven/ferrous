@@ -21,6 +21,21 @@ truncation.
 - subscriptions with per-list refresh interval, local-file sources, and
   Pi-hole `adlists.list` import
 - default bundle: StevenBlack unified hosts + AdGuard DNS filter + OISD small
+- custom rules (`/api/rules`): exact domains, `*` wildcards, `||domain^`,
+  `/regex/`, `@@` allow exceptions, and `$important`, `$badfilter`,
+  `$dnstype`, `$client` (IP/CIDR) and `$denyallow` modifiers; validated on
+  create/update and applied live. Precedence: pause → `$important` blocks →
+  custom `@@`/global allowlist → ordinary custom blocks → service blocks →
+  lists/tracking/quota. Query log records custom blocks as `rule:custom`
+  (category `custom`).
+- curated blocklist presets (`/api/presets`): 18 maintained public lists
+  (AdGuard, StevenBlack, OISD, HaGeZi, EasyPrivacy, Peter Lowe, Phishing Army,
+  URLhaus mirror) grouped by ads/tracking/security/adult/gambling/social;
+  installed through the normal list subscription flow. No runtime fetch of the
+  catalog.
+- blocking modes (`/api/blocking`): `default` (NULL `0.0.0.0`/`::`),
+  `nxdomain`, `refused`, or `custom` IPv4/IPv6 addresses, applied live to every
+  blocked path (lists, services, rules, pause, quotas).
 
 **Resolver**
 - response cache with correct TTL decrement/expiry, LRU-bounded, `cache_capacity`

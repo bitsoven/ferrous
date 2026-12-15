@@ -10,18 +10,20 @@ mod devices;
 mod fixtures;
 mod guardian;
 mod query;
+mod rules;
 mod services;
 mod wireguard;
 
 use fixtures::{seed_client, seed_list, seed_time_request};
 
 use crate::{
-    ApiError, Backend, ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView,
-    GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota, NewTimeRequest,
-    NewWireguardPeer, QueryLogPage, QueryLogQuery, QuotaPatch, QuotaView, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ApiError, Backend, BlockingUpdate, BlockingView, ClientPatch, ClientServicesUpdate, ClientView,
+    DevicePatch, DeviceView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList,
+    NewQuota, NewRule, NewTimeRequest, NewWireguardPeer, PresetView, QueryLogPage, QueryLogQuery,
+    QuotaPatch, QuotaView, RulePatch, RuleView, ServiceView, ServicesUpdate, SessionView,
+    StatsQuery, StatsView, StatusView, TimeRequestQuery, TimeRequestView, UpdateView, UserView,
+    WireguardPeerCreated, WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate,
+    WireguardView,
 };
 
 #[derive(Clone)]
@@ -33,6 +35,9 @@ pub(crate) struct FakeState {
     time_requests: Vec<TimeRequestView>,
     wireguard: WireguardView,
     devices: Vec<DeviceView>,
+    rules: Vec<RuleView>,
+    presets: Vec<PresetView>,
+    blocking: BlockingView,
     next_id: i64,
     pub(crate) password: String,
     pub(crate) session_active: bool,
@@ -71,6 +76,13 @@ impl FakeBackend {
                 ],
                 wireguard: wireguard::seed(),
                 devices: devices::seed(),
+                rules: rules::seed_rules(),
+                presets: rules::seed_presets(),
+                blocking: BlockingView {
+                    mode: "default".into(),
+                    ipv4: None,
+                    ipv6: None,
+                },
                 next_id: 100,
                 password: "secret".into(),
                 session_active: true,
@@ -378,5 +390,26 @@ impl Backend for FakeBackend {
         update: WireguardSettingsUpdate,
     ) -> Result<WireguardView, ApiError> {
         wireguard::update_settings(self, update)
+    }
+    async fn rules(&self) -> Result<Vec<RuleView>, ApiError> {
+        rules::list(self)
+    }
+    async fn add_rule(&self, new: NewRule) -> Result<RuleView, ApiError> {
+        rules::add(self, new)
+    }
+    async fn patch_rule(&self, id: i64, patch: RulePatch) -> Result<RuleView, ApiError> {
+        rules::patch(self, id, patch)
+    }
+    async fn delete_rule(&self, id: i64) -> Result<(), ApiError> {
+        rules::delete(self, id)
+    }
+    async fn presets(&self) -> Result<Vec<PresetView>, ApiError> {
+        rules::presets(self)
+    }
+    async fn blocking(&self) -> Result<BlockingView, ApiError> {
+        rules::blocking(self)
+    }
+    async fn set_blocking(&self, update: BlockingUpdate) -> Result<BlockingView, ApiError> {
+        rules::set_blocking(self, update)
     }
 }

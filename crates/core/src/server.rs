@@ -287,7 +287,7 @@ impl Forwarder {
         // "Block everything" cuts even allowlisted names.
         if let Some(reason) = self.guardian.pause_reason(client) {
             return (
-                send_blocked(request, response_handle).await,
+                send_blocked(request, &self.filter.blocking(), response_handle).await,
                 LogFields::blocked(reason.to_string(), None),
             );
         }
@@ -299,7 +299,7 @@ impl Forwarder {
             );
         };
 
-        match self.filter.evaluate(client, &meta.name) {
+        match self.filter.evaluate(client, &meta.name, meta.qtype) {
             Outcome::Allowed | Outcome::Unlisted => (
                 self.forward(request, response_handle, Some(meta)).await,
                 LogFields::default(),
@@ -313,18 +313,30 @@ impl Forwarder {
                 }
                 let reason = format!("list:{}", category.as_deref().unwrap_or("blocked"));
                 (
-                    send_blocked(request, response_handle).await,
+                    send_blocked(request, &self.filter.blocking(), response_handle).await,
                     LogFields::blocked(reason, category),
                 )
             }
+            Outcome::RuleBlocked => {
+                if let Some(alert) =
+                    self.guardian
+                        .record_attempt(client, &meta.name, Some("custom"))
+                {
+                    self.guardian.spawn_alert(alert);
+                }
+                (
+                    send_blocked(request, &self.filter.blocking(), response_handle).await,
+                    LogFields::blocked("rule:custom".to_string(), Some("custom".to_string())),
+                )
+            }
             Outcome::ServiceBlocked { service } => (
-                send_blocked(request, response_handle).await,
+                send_blocked(request, &self.filter.blocking(), response_handle).await,
                 LogFields::blocked(format!("service:{service}"), Some("service".to_string())),
             ),
             Outcome::Tracked { category } => {
                 if let Some(reason) = self.guardian.quota_block(client, &category, unix_now()) {
                     (
-                        send_blocked(request, response_handle).await,
+                        send_blocked(request, &self.filter.blocking(), response_handle).await,
                         LogFields::blocked(reason, Some(category)),
                     )
                 } else {

@@ -53,6 +53,11 @@ fn initial_state(store: &Store, allowlist: &[String]) -> FilterState {
         lists: Vec::new(),
         clients: store.client_scopes().unwrap_or_default(),
         allow: source::build_allowlist(allowlist),
+        rules: crate::rules::snapshot(store),
+        blocking: store.blocking_settings().unwrap_or_else(|err| {
+            warn!(error = %err, "could not load blocking settings; using defaults");
+            crate::blocking::BlockingSettings::default()
+        }),
         ..FilterState::default()
     };
     match crate::services::snapshot(store) {

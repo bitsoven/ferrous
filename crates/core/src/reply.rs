@@ -14,6 +14,8 @@ use hickory_server::server::{Request, ResponseHandler, ResponseInfo};
 use hickory_server::zone_handler::MessageResponseBuilder;
 use tracing::error;
 
+use crate::blocking::{BlockingMode, BlockingSettings};
+
 const BLOCKED_TTL: u32 = 2;
 
 pub(crate) async fn send_relayed<R: ResponseHandler>(
@@ -57,21 +59,39 @@ pub(crate) async fn send_relayed<R: ResponseHandler>(
     }
 }
 
-/// Answers a blocked query: `0.0.0.0` for A, `::` for AAAA, empty NOERROR for
-/// every other type, the same shape Pi-hole's NULL blocking mode returns.
+/// Answers a blocked query according to the configured [`BlockingSettings`]:
+/// NULL addresses (the default), NXDOMAIN, REFUSED, or caller-supplied
+/// addresses. Every blocked path (lists, services, rules, quotas) uses this one
+/// helper so the mode cannot drift between them.
 pub(crate) async fn send_blocked<R: ResponseHandler>(
     request: &Request,
+    settings: &BlockingSettings,
     response_handle: &mut R,
 ) -> ResponseInfo {
     let Some(query) = request.queries.queries().first() else {
         return serv_failed(request);
     };
-    let answers = block_answers(query);
+    let (code, answers) = match settings.mode {
+        BlockingMode::Default => (
+            ResponseCode::NoError,
+            block_answers(
+                query,
+                Some(Ipv4Addr::UNSPECIFIED),
+                Some(Ipv6Addr::UNSPECIFIED),
+            ),
+        ),
+        BlockingMode::NxDomain => (ResponseCode::NXDomain, Vec::new()),
+        BlockingMode::Refused => (ResponseCode::Refused, Vec::new()),
+        BlockingMode::Custom => (
+            ResponseCode::NoError,
+            block_answers(query, settings.ipv4, settings.ipv6),
+        ),
+    };
 
     let mut metadata = Metadata::response_from_request(&request.metadata);
     metadata.recursion_available = true;
     metadata.authoritative = true;
-    metadata.response_code = ResponseCode::NoError;
+    metadata.response_code = code;
 
     let empty: &[Record] = &[];
     let response = MessageResponseBuilder::new(&request.queries, request.edns.as_ref())
@@ -86,19 +106,21 @@ pub(crate) async fn send_blocked<R: ResponseHandler>(
     }
 }
 
-fn block_answers(query: &LowerQuery) -> Vec<Record> {
+fn block_answers(
+    query: &LowerQuery,
+    ipv4: Option<Ipv4Addr>,
+    ipv6: Option<Ipv6Addr>,
+) -> Vec<Record> {
     let name = query.original().name().clone();
     match query.query_type() {
-        RecordType::A => vec![Record::from_rdata(
-            name,
-            BLOCKED_TTL,
-            RData::A(A(Ipv4Addr::UNSPECIFIED)),
-        )],
-        RecordType::AAAA => vec![Record::from_rdata(
-            name,
-            BLOCKED_TTL,
-            RData::AAAA(AAAA(Ipv6Addr::UNSPECIFIED)),
-        )],
+        RecordType::A => ipv4
+            .map(|ip| Record::from_rdata(name.clone(), BLOCKED_TTL, RData::A(A(ip))))
+            .into_iter()
+            .collect(),
+        RecordType::AAAA => ipv6
+            .map(|ip| Record::from_rdata(name.clone(), BLOCKED_TTL, RData::AAAA(AAAA(ip))))
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }

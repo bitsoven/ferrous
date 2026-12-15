@@ -317,7 +317,7 @@ fn parse_plain_entry(token: &str) -> Option<Entry> {
 }
 
 /// Lowercases and validates a hostname pattern that may contain `*` wildcards.
-pub(crate) fn normalize_wildcard(raw: &str) -> Option<String> {
+pub fn normalize_wildcard(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let raw = raw.strip_suffix('.').unwrap_or(raw);
     if raw.is_empty() || raw.len() > 253 || raw.starts_with('.') {

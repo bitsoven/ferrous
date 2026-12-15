@@ -161,6 +161,63 @@ pub struct ListPatch {
     pub action: Option<String>,
 }
 
+/// One custom filter rule. `kind` is `"allow"` for `@@` rules, else `"block"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleView {
+    pub id: i64,
+    pub text: String,
+    pub enabled: bool,
+    pub created_unix: i64,
+    pub kind: String,
+}
+
+/// `POST /api/rules`; `enabled` defaults to true.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewRule {
+    pub text: String,
+    pub enabled: Option<bool>,
+}
+
+/// `PATCH /api/rules/{id}`; omitted fields are unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulePatch {
+    pub enabled: Option<bool>,
+    pub text: Option<String>,
+}
+
+/// One curated blocklist preset; install it with `POST /api/lists`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub category: String,
+    pub url: String,
+    pub format: String,
+}
+
+/// Shape of a blocked query: `default`, `nxdomain`, `refused` or `custom`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockingView {
+    pub mode: String,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+}
+
+/// `PUT /api/blocking`; `custom` mode requires both addresses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockingUpdate {
+    pub mode: String,
+    pub ipv4: Option<String>,
+    pub ipv6: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientView {

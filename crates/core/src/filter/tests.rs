@@ -3,6 +3,7 @@ use super::*;
 use chrono::TimeZone;
 use ferrous_api::ServiceSchedule;
 use ferrous_blocklist::Format;
+use hickory_proto::rr::RecordType;
 
 fn engine(rules: &str) -> Engine {
     let mut engine = Engine::new();
@@ -126,7 +127,7 @@ fn track_lists_classify_without_blocking() {
     let ip: IpAddr = "192.0.2.99".parse().expect("ip");
 
     assert_eq!(
-        filter.evaluate(ip, "social.example"),
+        filter.evaluate(ip, "social.example", RecordType::A),
         Outcome::Tracked {
             category: "social".into()
         }
@@ -148,7 +149,7 @@ fn block_action_wins_over_track_for_the_same_domain() {
     let ip: IpAddr = "192.0.2.99".parse().expect("ip");
 
     assert_eq!(
-        filter.evaluate(ip, "tracker.example"),
+        filter.evaluate(ip, "tracker.example", RecordType::A),
         Outcome::Blocked {
             category: Some("tracker".into())
         }
@@ -183,27 +184,27 @@ fn enabled_service_blocks_and_wins_over_list_exceptions() {
     let now = at(2024, 1, 1, 12, 0);
 
     assert_eq!(
-        filter.evaluate_at(ip, "discord.com", &now),
+        filter.evaluate_at(ip, "discord.com", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "discord".into()
         }
     );
     assert_eq!(
-        filter.evaluate_at(ip, "ads.example", &now),
+        filter.evaluate_at(ip, "ads.example", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "discord".into()
         },
         "service blocks take precedence over list blocking"
     );
     assert_eq!(
-        filter.evaluate_at(ip, "ok.ads.example", &now),
+        filter.evaluate_at(ip, "ok.ads.example", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "discord".into()
         },
         "service blocks take precedence over list @@ exceptions"
     );
     assert_eq!(
-        filter.evaluate_at(ip, "clean.example", &now),
+        filter.evaluate_at(ip, "clean.example", RecordType::A, &now),
         Outcome::Unlisted
     );
 }
@@ -218,11 +219,11 @@ fn global_allowlist_wins_over_service_blocks() {
     let now = at(2024, 1, 1, 12, 0);
 
     assert_eq!(
-        filter.evaluate_at(ip, "trusted.discord.com", &now),
+        filter.evaluate_at(ip, "trusted.discord.com", RecordType::A, &now),
         Outcome::Allowed
     );
     assert_eq!(
-        filter.evaluate_at(ip, "allowed.tiktok.com", &now),
+        filter.evaluate_at(ip, "allowed.tiktok.com", RecordType::A, &now),
         Outcome::Allowed
     );
 }
@@ -234,22 +235,22 @@ fn scheduled_service_is_active_only_inside_its_window() {
 
     // Monday 09:00..17:00 window.
     assert_eq!(
-        filter.evaluate_at(ip, "tiktok.com", &at(2024, 1, 1, 8, 59)),
+        filter.evaluate_at(ip, "tiktok.com", RecordType::A, &at(2024, 1, 1, 8, 59)),
         Outcome::Unlisted
     );
     assert_eq!(
-        filter.evaluate_at(ip, "tiktok.com", &at(2024, 1, 1, 9, 0)),
+        filter.evaluate_at(ip, "tiktok.com", RecordType::A, &at(2024, 1, 1, 9, 0)),
         Outcome::ServiceBlocked {
             service: "tiktok".into()
         }
     );
     assert_eq!(
-        filter.evaluate_at(ip, "tiktok.com", &at(2024, 1, 1, 17, 0)),
+        filter.evaluate_at(ip, "tiktok.com", RecordType::A, &at(2024, 1, 1, 17, 0)),
         Outcome::Unlisted
     );
     // Tuesday is not in the Monday-only mask.
     assert_eq!(
-        filter.evaluate_at(ip, "tiktok.com", &at(2024, 1, 2, 12, 0)),
+        filter.evaluate_at(ip, "tiktok.com", RecordType::A, &at(2024, 1, 2, 12, 0)),
         Outcome::Unlisted
     );
 }
@@ -270,29 +271,29 @@ fn client_override_replaces_global_set_and_ignores_schedules() {
     // Kid overrides global: discord no longer applies; tiktok is always on
     // even though its global schedule excludes Tuesday.
     assert_eq!(
-        filter.evaluate_at(kid, "discord.com", &now),
+        filter.evaluate_at(kid, "discord.com", RecordType::A, &now),
         Outcome::Unlisted
     );
     assert_eq!(
-        filter.evaluate_at(kid, "tiktok.com", &now),
+        filter.evaluate_at(kid, "tiktok.com", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "tiktok".into()
         }
     );
     // Empty override blocks no services, not even global ones.
     assert_eq!(
-        filter.evaluate_at(teen, "discord.com", &now),
+        filter.evaluate_at(teen, "discord.com", RecordType::A, &now),
         Outcome::Unlisted
     );
     // A client without an override still follows the global set.
     assert_eq!(
-        filter.evaluate_at(other, "discord.com", &now),
+        filter.evaluate_at(other, "discord.com", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "discord".into()
         }
     );
     assert_eq!(
-        filter.evaluate_at(other, "tiktok.com", &now),
+        filter.evaluate_at(other, "tiktok.com", RecordType::A, &now),
         Outcome::Unlisted
     );
 }
@@ -312,13 +313,68 @@ fn override_only_service_does_not_apply_globally() {
     let other: IpAddr = "192.0.2.99".parse().expect("ip");
 
     assert_eq!(
-        filter.evaluate_at(kid, "reddit.com", &now),
+        filter.evaluate_at(kid, "reddit.com", RecordType::A, &now),
         Outcome::ServiceBlocked {
             service: "reddit".into()
         }
     );
     assert_eq!(
-        filter.evaluate_at(other, "reddit.com", &now),
+        filter.evaluate_at(other, "reddit.com", RecordType::A, &now),
         Outcome::Unlisted
+    );
+}
+
+fn rule_rows(texts: &[&str]) -> Vec<crate::state::RuleRow> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| crate::state::RuleRow {
+            id: index as i64 + 1,
+            text: text.to_string(),
+            enabled: true,
+            created_unix: 0,
+        })
+        .collect()
+}
+
+#[test]
+fn custom_rule_precedence_in_filter() {
+    let mut state = service_state();
+    state.rules = crate::rules::compile(&rule_rows(&[
+        "@@||ok.ads.example^",
+        "@@||social.example^",
+        "||clean.example^",
+        "@@||trusted.discord.com^",
+        "||trusted.discord.com^$important",
+        "||trusted.example^",
+    ]));
+    let filter = filter(state);
+    let ip: IpAddr = "192.0.2.99".parse().expect("ip");
+    let now = at(2024, 1, 1, 12, 0);
+
+    assert_eq!(
+        filter.evaluate_at(ip, "ok.ads.example", RecordType::A, &now),
+        Outcome::Allowed,
+        "custom allow beats an active service block"
+    );
+    assert_eq!(
+        filter.evaluate_at(ip, "social.example", RecordType::A, &now),
+        Outcome::Allowed,
+        "custom allow on a track-list domain is Allowed, not Tracked/quota'd"
+    );
+    assert_eq!(
+        filter.evaluate_at(ip, "clean.example", RecordType::A, &now),
+        Outcome::RuleBlocked,
+        "ordinary custom blocks are reported as rule blocks"
+    );
+    assert_eq!(
+        filter.evaluate_at(ip, "trusted.discord.com", RecordType::A, &now),
+        Outcome::RuleBlocked,
+        "$important beats both the custom allow and the global allowlist"
+    );
+    assert_eq!(
+        filter.evaluate_at(ip, "trusted.example", RecordType::A, &now),
+        Outcome::Allowed,
+        "the global allowlist beats an ordinary custom block"
     );
 }

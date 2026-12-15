@@ -28,6 +28,7 @@ serde_json = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1.0"
+ipnet = "2"
 hickory-proto = "0.26.4"
 hickory-server = { version = "0.26.4", features = ["https-ring"] }
 
