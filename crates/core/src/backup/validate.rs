@@ -32,6 +32,8 @@ pub(super) fn validate_lists(raw: Vec<BackupList>) -> Result<Vec<ValidList>> {
         if url.is_empty() {
             return Err(config_error("list url must not be empty"));
         }
+        crate::source::validate_list_location(url, true)
+            .map_err(|err| config_error(format!("list `{url}`: {err}")))?;
         if !urls.insert(url.to_string()) {
             return Err(config_error(format!("duplicate list url `{url}`")));
         }

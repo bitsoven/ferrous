@@ -312,6 +312,15 @@ fn decline_marks_the_address_and_avoids_it() {
     let mut core = core();
     let outcome = core.handle(&discover(MAC_A, 25), client_addr(), 1000);
     assert_eq!(decode(&reply_bytes(&outcome)).yiaddr(), ip("192.168.1.100"));
+    let outcome = core.handle(
+        &request(MAC_A, 251, ip("192.168.1.100"), Some(SERVER)),
+        client_addr(),
+        1000,
+    );
+    assert_eq!(
+        decode(&reply_bytes(&outcome)).opts().msg_type(),
+        Some(MessageType::Ack)
+    );
 
     let outcome = core.handle(
         &decline(MAC_A, 26, ip("192.168.1.100")),
@@ -333,6 +342,68 @@ fn decline_marks_the_address_and_avoids_it() {
     // After the cooldown the address is offered again.
     let outcome = core.handle(&discover(MAC_A, 28), client_addr(), 5000);
     assert_eq!(decode(&reply_bytes(&outcome)).yiaddr(), ip("192.168.1.100"));
+}
+
+#[test]
+fn decline_requires_the_same_client_mac_lease_or_static() {
+    let mut core = core();
+    let outcome = core.handle(
+        &request(MAC_A, 260, ip("192.168.1.100"), Some(SERVER)),
+        client_addr(),
+        1000,
+    );
+    assert_eq!(
+        decode(&reply_bytes(&outcome)).opts().msg_type(),
+        Some(MessageType::Ack)
+    );
+
+    // Another client cannot decline A's lease, nor an unleased pool address.
+    for (mac, address) in [
+        (MAC_B, "192.168.1.100"),
+        (MAC_B, "192.168.1.101"),
+        (MAC_A, "192.168.1.102"),
+    ] {
+        let outcome = core.handle(&decline(mac, 261, ip(address)), client_addr(), 1000);
+        assert!(outcome.reply.is_none());
+        assert!(outcome.change.is_none(), "{address} must not be declined");
+    }
+    assert!(core.declined.is_empty());
+    assert!(
+        core.leases
+            .iter()
+            .any(|lease| lease.mac == mac_hex(MAC_A) && lease.ip == ip("192.168.1.100"))
+    );
+
+    // Static reservations can only be declined by their matching MAC/IP.
+    let mut core = DhcpCore::new(
+        settings(),
+        SERVER,
+        Vec::new(),
+        vec![static_lease(
+            "aa:bb:cc:dd:ee:0a",
+            "192.168.1.105",
+            Some("nas"),
+        )],
+        Vec::new(),
+    );
+    let outcome = core.handle(
+        &decline(MAC_B, 262, ip("192.168.1.105")),
+        client_addr(),
+        1000,
+    );
+    assert!(outcome.change.is_none());
+    let outcome = core.handle(
+        &decline(MAC_A, 263, ip("192.168.1.105")),
+        client_addr(),
+        1000,
+    );
+    assert_eq!(
+        outcome.change,
+        Some(LeaseChange::Decline {
+            ip: ip("192.168.1.105"),
+            at: 1000
+        })
+    );
 }
 
 #[test]

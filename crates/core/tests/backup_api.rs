@@ -83,20 +83,17 @@ fn add_secrets(db: &Path) -> (Store, String) {
 }
 
 async fn populate(http: &reqwest::Client, base: &str, list_path: &str) {
-    let list = json_of(
-        http.post(format!("{base}/api/lists"))
-            .json(&json!({
-                "url": list_path,
-                "format": "hosts",
-                "intervalHours": 12,
-                "category": "ads",
-                "action": "block"
-            }))
+    let lists = json_of(
+        http.get(format!("{base}/api/lists"))
             .send()
             .await
-            .expect("add list"),
+            .expect("lists"),
     )
     .await;
+    let list = lists
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["url"] == list_path))
+        .unwrap_or_else(|| panic!("seeded list {list_path} missing: {lists}"));
     let list_id = list["id"].as_i64().expect("list id");
 
     let client = json_of(
@@ -243,14 +240,24 @@ async fn backup_export_restore_and_live_sync() {
     let list_path = list_file.to_string_lossy().into_owned();
     let api_addr = common::free_tcp_port();
     let (upstream, _hits) = common::spawn_counting_sink_upstream();
-    let (listen, shutdown) = common::start_server(upstream, |config| {
-        config.state_db = Some(db.clone());
-        config.query_log = Some(qlog.clone());
+    let db_for_server = db.clone();
+    let qlog_for_server = qlog.clone();
+    let seeded_list_path = list_path.clone();
+    let (listen, shutdown) = common::start_server(upstream, move |config| {
+        config.state_db = Some(db_for_server);
+        config.query_log = Some(qlog_for_server);
         config.api_listen = Some(api_addr);
         config.api_token = Some(API_TOKEN.into());
         config.alert_webhook = Some(WEBHOOK.into());
         config.alert_categories = vec!["adult".into(), "gambling".into()];
         config.default_lists = false;
+        config.lists = vec![ferrous_core::config::ListSource {
+            url: seeded_list_path,
+            interval_hours: 12,
+            format: "hosts".into(),
+            category: "ads".into(),
+            action: "block".into(),
+        }];
     })
     .await;
 

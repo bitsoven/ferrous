@@ -30,6 +30,12 @@ impl ApiBackend {
         query: QueryLogQuery,
     ) -> Result<QueryLogPage, ApiError> {
         let settings = self.load_querylog_settings()?;
+        let client = query.client.filter(|client| !client.is_empty());
+        if settings.anonymize_clients && client.is_some() {
+            return Err(ApiError::Invalid(
+                "client filter is unavailable while client anonymization is enabled".into(),
+            ));
+        }
         let search = ferrous_api::normalize_search(query.q)?;
         let Some(reader) = &self.log else {
             return Ok(QueryLogPage {
@@ -47,8 +53,9 @@ impl ApiBackend {
                 limit,
                 offset: query.offset.unwrap_or(0),
                 blocked_only: query.blocked.unwrap_or(false),
-                client: query.client.filter(|client| !client.is_empty()),
+                client,
                 search,
+                search_client: !settings.anonymize_clients,
             })
             .map_err(api)?;
 

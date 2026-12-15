@@ -56,14 +56,31 @@ pub struct ClientActivity {
     pub last_seen_unix: i64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LogFilter {
     pub limit: usize,
     pub offset: usize,
     pub blocked_only: bool,
     pub client: Option<String>,
-    /// Case-insensitive substring match on domain, client IP or reason.
+    /// Case-insensitive substring match on domain, client IP (when
+    /// `search_client` is true) or reason.
     pub search: Option<String>,
+    /// When false, search never matches the raw client column (used while
+    /// client anonymization is enabled).
+    pub search_client: bool,
+}
+
+impl Default for LogFilter {
+    fn default() -> Self {
+        Self {
+            limit: 0,
+            offset: 0,
+            blocked_only: false,
+            client: None,
+            search: None,
+            search_client: true,
+        }
+    }
 }
 
 /// Masks a client IP for display when anonymization is enabled: IPv4 keeps its
@@ -246,9 +263,15 @@ fn where_clause(filter: &LogFilter) -> (String, Vec<String>) {
     }
     if let Some(search) = &filter.search {
         let param = args.len() + 1;
-        conditions.push(format!(
-            "(name LIKE ?{param} ESCAPE '\\' OR client LIKE ?{param} ESCAPE '\\' OR COALESCE(reason, '') LIKE ?{param} ESCAPE '\\')"
-        ));
+        if filter.search_client {
+            conditions.push(format!(
+                "(name LIKE ?{param} ESCAPE '\\' OR client LIKE ?{param} ESCAPE '\\' OR COALESCE(reason, '') LIKE ?{param} ESCAPE '\\')"
+            ));
+        } else {
+            conditions.push(format!(
+                "(name LIKE ?{param} ESCAPE '\\' OR COALESCE(reason, '') LIKE ?{param} ESCAPE '\\')"
+            ));
+        }
         args.push(format!("%{}%", escape_like(search)));
     }
     let clause = if conditions.is_empty() {

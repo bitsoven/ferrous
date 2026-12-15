@@ -115,6 +115,35 @@ impl DhcpSettings {
             _ => false,
         }
     }
+
+    /// Validates a static reservation IP against the configured DHCP network
+    /// when a range or gateway is set: rejects the gateway, network/broadcast
+    /// addresses and addresses outside the subnet. Unconfigured defaults allow
+    /// any unicast IP.
+    pub(crate) fn validate_static_ip(&self, ip: Ipv4Addr) -> std::result::Result<(), String> {
+        let Some(anchor) = self.range_start.or(self.gateway) else {
+            return Ok(());
+        };
+        validate_unicast("static lease ip", ip)?;
+        if self.gateway == Some(ip) {
+            return Err(format!("static lease ip `{ip}` must not be the gateway"));
+        }
+        let mask = u32::from(self.subnet_mask);
+        let network = u32::from(anchor) & mask;
+        let broadcast = network | !mask;
+        let bits = u32::from(ip);
+        if bits & mask != network {
+            return Err(format!(
+                "static lease ip `{ip}` is outside the configured DHCP subnet"
+            ));
+        }
+        if bits == network || bits == broadcast {
+            return Err(format!(
+                "static lease ip `{ip}` must be a usable host address, not the network or broadcast address"
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // mirrors the stored row fields one-to-one

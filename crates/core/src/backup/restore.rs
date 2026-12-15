@@ -104,6 +104,8 @@ fn clear_managed(tx: &Transaction<'_>) -> Result<()> {
          DELETE FROM filter_rules;
          DELETE FROM rewrites;
          DELETE FROM dhcp_static_leases;
+         DELETE FROM dhcp_leases;
+         DELETE FROM dhcp_declined;
          DELETE FROM device_meta;
          DELETE FROM settings
            WHERE key IN ('household_paused', 'household_paused_until', 'alert_categories');",

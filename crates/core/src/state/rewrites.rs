@@ -66,18 +66,22 @@ impl Store {
 
     pub fn insert_rewrite(&self, domain: &str, kind: &str, answer: &str) -> Result<RewriteRow> {
         let conn = self.conn();
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        tx.execute(
             "INSERT INTO rewrites (domain, kind, answer, created_unix) VALUES (?1, ?2, ?3, ?4)",
             params![domain, kind, answer, unix_now()],
         )
         .map_err(|err| conflict_or(err, format!("rewrite already exists for {domain} ({kind})")))?;
-        let id = conn.last_insert_rowid();
-        conn.query_row(
-            &format!("SELECT {COLUMNS} FROM rewrites WHERE id = ?1"),
-            params![id],
-            rewrite_row,
-        )
-        .map_err(sql_error)
+        let id = tx.last_insert_rowid();
+        let row = tx
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM rewrites WHERE id = ?1"),
+                params![id],
+                rewrite_row,
+            )
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     pub fn update_rewrite(
@@ -88,7 +92,8 @@ impl Store {
         answer: &str,
     ) -> Result<RewriteRow> {
         let conn = self.conn();
-        let changed = conn
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        let changed = tx
             .execute(
                 "UPDATE rewrites SET domain = ?2, kind = ?3, answer = ?4 WHERE id = ?1",
                 params![id, domain, kind, answer],
@@ -99,12 +104,15 @@ impl Store {
         if changed == 0 {
             return Err(Error::NotFound);
         }
-        conn.query_row(
-            &format!("SELECT {COLUMNS} FROM rewrites WHERE id = ?1"),
-            params![id],
-            rewrite_row,
-        )
-        .map_err(sql_error)
+        let row = tx
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM rewrites WHERE id = ?1"),
+                params![id],
+                rewrite_row,
+            )
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     pub fn delete_rewrite(&self, id: i64) -> Result<()> {

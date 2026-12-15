@@ -13,6 +13,10 @@ use super::wire::{
 };
 use crate::state::{DhcpLeaseRow, DhcpStaticLeaseRow};
 
+/// Upper bound on concurrently remembered decline marks; the oldest entry is
+/// evicted when a hostile or large network pushes past the cap.
+const MAX_DECLINED: usize = 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReplyTarget {
     /// Relay agent on port 67.
@@ -209,10 +213,24 @@ impl DhcpCore {
         let own_static = self
             .static_for_mac(mac)
             .is_some_and(|reservation| reservation.ip == ip);
-        if !self.settings.in_range(ip) && !own_static {
+        let own_lease = self
+            .leases
+            .iter()
+            .any(|lease| lease.mac == mac && lease.ip == ip);
+        if !(own_lease || own_static) || (!self.settings.in_range(ip) && !own_static) {
             return HandleOutcome::default();
         }
         self.declined.retain(|(existing, _)| *existing != ip);
+        if self.declined.len() >= MAX_DECLINED
+            && let Some(oldest) = self
+                .declined
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(index, _)| index)
+        {
+            self.declined.swap_remove(oldest);
+        }
         self.declined.push((ip, now));
         self.leases.retain(|lease| lease.ip != ip);
         HandleOutcome {

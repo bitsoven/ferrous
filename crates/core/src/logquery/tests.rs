@@ -240,6 +240,40 @@ async fn search_matches_domain_client_and_reason_with_escaped_wildcards() {
     let _ = std::fs::remove_file(&path);
 }
 
+#[tokio::test]
+async fn search_can_exclude_client_ip_matches() {
+    let path = temp_db("search-noclient");
+    let log = QueryLog::start(&path, 7).expect("start");
+    let now = now();
+    log.log(entry(now - 30, "ads.example", true, "192.0.2.1"));
+    let mut rare = entry(now - 20, "news.example", false, "192.0.2.2");
+    rare.reason = Some("list:ads".into());
+    log.log(rare);
+    log.shutdown();
+
+    let reader = LogReader::new(&path);
+    let page = |search: &str, search_client: bool| {
+        reader
+            .page(&LogFilter {
+                limit: 10,
+                search: Some(search.to_string()),
+                search_client,
+                ..LogFilter::default()
+            })
+            .expect("page")
+    };
+    assert_eq!(page("192.0.2.2", true).0, 1);
+    assert_eq!(
+        page("192.0.2.2", false).0,
+        0,
+        "raw client column must not match when disabled"
+    );
+    assert_eq!(page("NEWS", false).0, 1);
+    assert_eq!(page("list:ads", false).0, 1);
+
+    let _ = std::fs::remove_file(&path);
+}
+
 #[test]
 fn client_masking_hides_host_bits_and_handles_bad_input() {
     assert_eq!(mask_client("192.168.1.42"), "192.168.1.0");

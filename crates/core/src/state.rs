@@ -91,7 +91,11 @@ impl Store {
     /// Opens the state database, or an in-memory one when `path` is `None`.
     pub fn open(path: Option<&Path>) -> Result<Self> {
         let conn = match path {
-            Some(path) => Connection::open(path).map_err(sql_error)?,
+            Some(path) => {
+                prepare_sqlite_file(path)
+                    .map_err(|err| Error::State(format!("state database permissions: {err}")))?;
+                Connection::open(path).map_err(sql_error)?
+            }
             None => Connection::open_in_memory().map_err(sql_error)?,
         };
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL;{SCHEMA}"))
@@ -109,6 +113,10 @@ impl Store {
         safety::migrate(&conn).map_err(sql_error)?;
         dhcp::migrate(&conn).map_err(sql_error)?;
         encryption::migrate(&conn).map_err(sql_error)?;
+        if let Some(path) = path {
+            secure_sqlite_files(path)
+                .map_err(|err| Error::State(format!("state database permissions: {err}")))?;
+        }
         // `<state_db>.cache/` keeps snapshots next to the database they belong to.
         let cache_dir = path.map(|path| {
             let mut name = path.as_os_str().to_os_string();
@@ -203,6 +211,50 @@ pub(crate) fn validate_action(raw: &str) -> Result<String> {
             "invalid action `{other}`: expected block or track"
         ))),
     }
+}
+
+/// Creates the SQLite database file with mode `0600` (or tightens an existing
+/// file) before opening it. No-op on non-Unix platforms.
+#[cfg(unix)]
+pub(crate) fn prepare_sqlite_file(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn prepare_sqlite_file(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Tightens the SQLite database and its WAL/SHM sidecars to `0600` when
+/// present. No-op on non-Unix platforms.
+#[cfg(unix)]
+pub(crate) fn secure_sqlite_files(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fn chmod(path: &Path) -> std::io::Result<()> {
+        match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+    chmod(path)?;
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        chmod(Path::new(&sidecar))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn secure_sqlite_files(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub(crate) fn sql_error(err: rusqlite::Error) -> Error {

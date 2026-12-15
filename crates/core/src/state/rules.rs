@@ -56,16 +56,23 @@ impl Store {
 
     /// Inserts a rule. Exact duplicate text is a conflict, enabled or not.
     pub fn insert_rule(&self, text: &str, enabled: bool) -> Result<RuleRow> {
-        {
-            let conn = self.conn();
-            conn.execute(
-                "INSERT INTO filter_rules (text, enabled, created_unix) VALUES (?1, ?2, ?3)",
-                params![text, enabled, unix_now()],
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        tx.execute(
+            "INSERT INTO filter_rules (text, enabled, created_unix) VALUES (?1, ?2, ?3)",
+            params![text, enabled, unix_now()],
+        )
+        .map_err(|err| conflict_or(err, format!("rule already exists: {text}")))?;
+        let id = tx.last_insert_rowid();
+        let row = tx
+            .query_row(
+                "SELECT id, text, enabled, created_unix FROM filter_rules WHERE id = ?1",
+                params![id],
+                rule_row,
             )
-            .map_err(|err| conflict_or(err, format!("rule already exists: {text}")))?;
-        }
-        let id = self.conn().last_insert_rowid();
-        self.rule(id)?.ok_or(Error::NotFound)
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     /// Applies a partial update and returns the stored row.
@@ -75,21 +82,33 @@ impl Store {
         text: Option<&str>,
         enabled: Option<bool>,
     ) -> Result<RuleRow> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
         if let Some(text) = text {
-            let conn = self.conn();
-            conn.execute(
+            tx.execute(
                 "UPDATE filter_rules SET text = ?2 WHERE id = ?1",
                 params![id, text],
             )
             .map_err(|err| conflict_or(err, format!("rule already exists: {text}")))?;
         }
         if let Some(enabled) = enabled {
-            self.execute(
+            tx.execute(
                 "UPDATE filter_rules SET enabled = ?2 WHERE id = ?1",
                 params![id, enabled],
-            )?;
+            )
+            .map_err(sql_error)?;
         }
-        self.rule(id)?.ok_or(Error::NotFound)
+        let row = tx
+            .query_row(
+                "SELECT id, text, enabled, created_unix FROM filter_rules WHERE id = ?1",
+                params![id],
+                rule_row,
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or(Error::NotFound)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     pub fn delete_rule(&self, id: i64) -> Result<()> {

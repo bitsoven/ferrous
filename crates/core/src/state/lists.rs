@@ -81,22 +81,23 @@ impl Store {
             .map_err(|_| Error::Config("interval_hours too large".into()))?;
         let category = validate_category(category)?;
         let action = validate_action(action)?;
-        {
-            let conn = self.conn();
-            conn.execute(
-                "INSERT INTO lists (url, format, interval_hours, category, action) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![url, format, interval, category, action],
-            )
-            .map_err(|err| conflict_or(err, format!("list already exists: {url}")))?;
-        }
         let conn = self.conn();
-        let id = conn.last_insert_rowid();
-        conn.query_row(
-            &format!("SELECT {LIST_COLUMNS} FROM lists WHERE id = ?1"),
-            params![id],
-            list_row,
+        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        tx.execute(
+            "INSERT INTO lists (url, format, interval_hours, category, action) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![url, format, interval, category, action],
         )
-        .map_err(sql_error)
+        .map_err(|err| conflict_or(err, format!("list already exists: {url}")))?;
+        let id = tx.last_insert_rowid();
+        let row = tx
+            .query_row(
+                &format!("SELECT {LIST_COLUMNS} FROM lists WHERE id = ?1"),
+                params![id],
+                list_row,
+            )
+            .map_err(sql_error)?;
+        tx.commit().map_err(sql_error)?;
+        Ok(row)
     }
 
     pub fn set_list_category(&self, id: i64, category: &str) -> Result<()> {

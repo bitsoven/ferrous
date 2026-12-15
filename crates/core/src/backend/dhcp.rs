@@ -51,7 +51,8 @@ impl ApiBackend {
         &self,
         input: DhcpStaticLeaseInput,
     ) -> Result<DhcpStaticLeaseView, ApiError> {
-        let (mac, ip, hostname) = parse_static(&input)?;
+        let settings = self.dhcp.settings().map_err(api)?;
+        let (mac, ip, hostname) = parse_static(&input, &settings)?;
         let row = self
             .store
             .insert_dhcp_static_lease(&mac, ip, hostname.as_deref())
@@ -65,7 +66,8 @@ impl ApiBackend {
         id: i64,
         input: DhcpStaticLeaseInput,
     ) -> Result<DhcpStaticLeaseView, ApiError> {
-        let (mac, ip, hostname) = parse_static(&input)?;
+        let settings = self.dhcp.settings().map_err(api)?;
+        let (mac, ip, hostname) = parse_static(&input, &settings)?;
         let row = self
             .store
             .update_dhcp_static_lease(id, &mac, ip, hostname.as_deref())
@@ -106,9 +108,13 @@ impl ApiBackend {
 
 fn parse_static(
     input: &DhcpStaticLeaseInput,
+    settings: &DhcpSettings,
 ) -> Result<(String, std::net::Ipv4Addr, Option<String>), ApiError> {
-    validate_static_lease(&input.mac, &input.ip, input.hostname.as_deref())
-        .map_err(ApiError::Invalid)
+    let (mac, ip, hostname) =
+        validate_static_lease(&input.mac, &input.ip, input.hostname.as_deref())
+            .map_err(ApiError::Invalid)?;
+    settings.validate_static_ip(ip).map_err(ApiError::Invalid)?;
+    Ok((mac, ip, hostname))
 }
 
 fn optional_ip(ip: Option<std::net::Ipv4Addr>) -> String {
