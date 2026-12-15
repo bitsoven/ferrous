@@ -1816,8 +1816,44 @@ th.num {
 }
 
 .dialog input[type='password'],
-.dialog input[type='text'] {
+.dialog input[type='text'],
+.dialog input[type='number'] {
   width: 100%;
+}
+
+.field > .field-hint {
+  font-size: 0.78rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1.4;
+}
+
+.form-grid .grow.search-field {
+  flex: 2 1 300px;
+}
+
+.pause-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+  margin-top: 0.65rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.pause-timed {
+  margin-top: 0.9rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.pause-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
 }
 
 .dialog-foot {

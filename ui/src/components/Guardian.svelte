@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../lib/api.js';
-  import { fmtInt, fmtTime } from '../lib/format.js';
+  import { fmtInt, fmtPauseUntil, fmtTime } from '../lib/format.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
   import PageHeader from './PageHeader.svelte';
@@ -19,6 +19,14 @@
   let requestErrors = $state({});
   let requestBusy = $state({});
   let loaded = $state(false);
+  let customMinutes = $state('30');
+
+  const QUICK_PAUSES = [
+    { minutes: 15, label: '15 min' },
+    { minutes: 30, label: '30 min' },
+    { minutes: 60, label: '1 h' },
+    { minutes: 240, label: '4 h' },
+  ];
 
   async function load() {
     loading = true;
@@ -67,18 +75,32 @@
       .slice(0, 10),
   );
 
-  async function toggleHousehold() {
+  async function updateHousehold(action) {
     if (!guardian) return;
-    const next = !guardian.householdPaused;
     toggleError = '';
     toggleBusy = true;
     try {
-      guardian = await api.updateGuardian({ householdPaused: next });
+      guardian = await action();
     } catch (e) {
       toggleError = e.message;
     } finally {
       toggleBusy = false;
     }
+  }
+
+  function pauseHouseholdFor(minutes) {
+    toggleError = '';
+    return updateHousehold(() => api.pauseGuardian(minutes));
+  }
+
+  function submitCustomPause(event) {
+    event.preventDefault();
+    const mins = Number(customMinutes);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 10080) {
+      toggleError = 'Minutes must be a whole number between 1 and 10080.';
+      return;
+    }
+    pauseHouseholdFor(mins);
   }
 
   async function decide(req, approve) {
@@ -136,20 +158,71 @@
               Household is active: filtering and quotas apply normally.
             {/if}
           </p>
-          <div class="row" style="margin-top: 0.75rem">
-            <button
-              class="btn {guardian.householdPaused ? 'btn-primary' : 'btn-danger'}"
-              aria-pressed={guardian.householdPaused}
-              disabled={toggleBusy}
-              onclick={toggleHousehold}
-            >
-              {toggleBusy
-                ? 'Updating…'
-                : guardian.householdPaused
-                  ? 'Resume everything'
-                  : 'Pause everything'}
-            </button>
-          </div>
+          {#if guardian.householdPaused}
+            <p class="pause-status" role="status">
+              <span class="badge badge-blocked">Paused</span>
+              <span>
+                {#if guardian.householdPausedUntilUnix}
+                  Paused {fmtPauseUntil(guardian.householdPausedUntilUnix)}
+                {:else}
+                  Paused indefinitely
+                {/if}
+              </span>
+            </p>
+            <div class="row" style="margin-top: 0.75rem">
+              <button
+                class="btn btn-primary"
+                disabled={toggleBusy}
+                onclick={() => updateHousehold(() => api.resumeGuardian())}
+              >
+                {toggleBusy ? 'Resuming…' : 'Resume everything'}
+              </button>
+            </div>
+          {:else}
+            <div class="row" style="margin-top: 0.75rem">
+              <button
+                class="btn btn-danger"
+                disabled={toggleBusy}
+                onclick={() => updateHousehold(() => api.updateGuardian({ householdPaused: true }))}
+              >
+                {toggleBusy ? 'Updating…' : 'Pause indefinitely'}
+              </button>
+            </div>
+            <div class="pause-timed">
+              <div class="stat-label">Pause for a set time</div>
+              <div class="row" style="margin-top: 0.4rem">
+                {#each QUICK_PAUSES as opt (opt.minutes)}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    disabled={toggleBusy}
+                    onclick={() => pauseHouseholdFor(opt.minutes)}
+                  >
+                    {opt.label}
+                  </button>
+                {/each}
+              </div>
+              <form class="row" style="margin-top: 0.55rem" onsubmit={submitCustomPause} novalidate>
+                <label class="field" style="flex: 0 1 10rem">
+                  <span>Custom minutes</span>
+                  <input
+                    type="number"
+                    name="customMinutes"
+                    min="1"
+                    max="10080"
+                    step="1"
+                    aria-label="Custom pause minutes"
+                    bind:value={customMinutes}
+                    disabled={toggleBusy}
+                  />
+                </label>
+                <button type="submit" class="btn" disabled={toggleBusy}>Pause for…</button>
+              </form>
+              <p class="small muted" style="margin-top: 0.45rem">
+                Quick options last 15 minutes to 4 hours. Custom pauses accept 1–10080 minutes.
+              </p>
+            </div>
+          {/if}
           {#if toggleError}
             <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">
               {toggleError}

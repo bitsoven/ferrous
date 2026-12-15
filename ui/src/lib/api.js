@@ -106,6 +106,7 @@ function normalizeClient(c, { partial = false } = {}) {
     ip: c.ip ?? '',
     enabled: c.enabled === undefined ? true : Boolean(c.enabled),
     paused: Boolean(c.paused),
+    pausedUntilUnix: optNum(c.pausedUntilUnix ?? c.paused_until_unix),
     listIds: Array.isArray(raw) ? raw : [],
     quotas: (Array.isArray(c.quotas) ? c.quotas : []).map(normalizeQuota),
     servicesOverride:
@@ -191,8 +192,19 @@ function normalizeGuardian(d) {
   const cats = g.alertCategories ?? g.alert_categories;
   return {
     householdPaused: Boolean(g.householdPaused ?? g.household_paused),
+    householdPausedUntilUnix: optNum(
+      g.householdPausedUntilUnix ?? g.household_paused_until_unix,
+    ),
     alertCategories: Array.isArray(cats) ? cats.map(String) : [],
     alertWebhookConfigured: Boolean(g.alertWebhookConfigured ?? g.alert_webhook_configured),
+  };
+}
+
+function normalizeQueryLogSettings(d) {
+  const s = asObject(d, 'settings');
+  return {
+    retentionDays: num(s.retentionDays ?? s.retention_days, 7),
+    anonymizeClients: Boolean(s.anonymizeClients ?? s.anonymize_clients),
   };
 }
 
@@ -258,6 +270,9 @@ function normalizeStats(data) {
   return {
     days,
     topBlocked: normalizeTop(data?.topBlocked ?? obj.topBlocked),
+    topQueried: normalizeTop(
+      data?.topQueried ?? data?.top_queried ?? obj.topQueried ?? obj.top_queried,
+    ),
     topClients: normalizeTop(data?.topClients ?? obj.topClients),
   };
 }
@@ -372,6 +387,18 @@ export const api = {
     );
   },
 
+  pauseClient(id, minutes) {
+    return request(`/clients/${idOf(id)}/pause`, { method: 'POST', body: { minutes } }).then(
+      (d) => (d ? normalizeClient(d) : d),
+    );
+  },
+
+  resumeClient(id) {
+    return request(`/clients/${idOf(id)}/pause`, { method: 'DELETE' }).then((d) =>
+      d ? normalizeClient(d) : d,
+    );
+  },
+
   async devices() {
     const d = await request('/devices');
     return asArray(d, 'devices').map(normalizeDevice);
@@ -398,9 +425,18 @@ export const api = {
     return request(`/clients/${idOf(id)}`, { method: 'DELETE' });
   },
 
-  async queryLog({ limit = 100, offset = 0, blocked, client } = {}) {
-    const qs = query({ limit, offset, blocked, client });
+  async queryLog({ limit = 100, offset = 0, blocked, client, q } = {}) {
+    const search = typeof q === 'string' ? q.trim() : q;
+    const qs = query({ limit, offset, blocked, client, q: search });
     return normalizeLog(await request(`/querylog${qs}`));
+  },
+
+  async queryLogSettings() {
+    return normalizeQueryLogSettings(await request('/querylog/settings'));
+  },
+
+  updateQueryLogSettings(body) {
+    return request('/querylog/settings', { method: 'PUT', body }).then(normalizeQueryLogSettings);
   },
 
   async stats(days = 7) {
@@ -413,6 +449,16 @@ export const api = {
 
   updateGuardian(body) {
     return request('/guardian', { method: 'PATCH', body }).then(normalizeGuardian);
+  },
+
+  pauseGuardian(minutes) {
+    return request('/guardian/pause', { method: 'POST', body: { minutes } }).then(
+      normalizeGuardian,
+    );
+  },
+
+  resumeGuardian() {
+    return request('/guardian/pause', { method: 'DELETE' }).then(normalizeGuardian);
   },
 
   addQuota(clientId, body) {

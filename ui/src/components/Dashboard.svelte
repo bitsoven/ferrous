@@ -20,7 +20,7 @@
 
   let status = $state(null);
   let recent = $state({ total: 0, entries: [] });
-  let stats = $state({ days: [], topBlocked: [], topClients: [] });
+  let stats = $state({ days: [], topBlocked: [], topQueried: [], topClients: [] });
   let loading = $state(true);
   let error = $state('');
 
@@ -48,6 +48,7 @@
   });
 
   let lookups = $derived((status?.cacheHits ?? 0) + (status?.cacheMisses ?? 0));
+  const maxTop = (list) => Math.max(1, ...list.map((item) => Number(item.count) || 0));
 </script>
 
 <div class="stack">
@@ -211,10 +212,59 @@
           <p class="empty">Nothing blocked in the last 7 days.</p>
         {:else}
           <ul class="top-list">
-            {#each stats.topBlocked.slice(0, 5) as item (item.key)}
+            {#each stats.topBlocked.slice(0, 5) as item, i (item.key + i)}
               <li>
                 <span class="top-key">{item.key || '—'}</span>
                 <span class="top-count">{fmtInt(item.count)}</span>
+                <span class="top-meter" aria-hidden="true">
+                  <span style={`width: ${(item.count / maxTop(stats.topBlocked)) * 100}%`}></span>
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Top queried</h2>
+          <span class="small muted">7 days</span>
+        </div>
+        {#if (stats.topQueried ?? []).length === 0}
+          <p class="empty">No queries in the last 7 days.</p>
+        {:else}
+          <ul class="top-list">
+            {#each stats.topQueried as item, i (item.key + i)}
+              <li>
+                <span class="top-key">{item.key || '—'}</span>
+                <span class="top-count">{fmtInt(item.count)}</span>
+                <span class="top-meter" aria-hidden="true">
+                  <span style={`width: ${(item.count / maxTop(stats.topQueried)) * 100}%`}></span>
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Top clients</h2>
+          <span class="small muted">7 days</span>
+        </div>
+        {#if stats.topClients.length === 0}
+          <p class="empty">No client activity in the last 7 days.</p>
+        {:else}
+          <ul class="top-list">
+            {#each stats.topClients.slice(0, 5) as item, i (item.key + i)}
+              <li>
+                <span class="top-key">{item.key || '—'}</span>
+                <span class="top-count">{fmtInt(item.count)}</span>
+                <span class="top-meter" aria-hidden="true">
+                  <span style={`width: ${(item.count / maxTop(stats.topClients)) * 100}%`}></span>
+                </span>
               </li>
             {/each}
           </ul>

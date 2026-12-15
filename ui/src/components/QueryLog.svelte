@@ -5,6 +5,7 @@
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
   import PageHeader from './PageHeader.svelte';
+  import QueryLogSettings from './QueryLogSettings.svelte';
 
   const meta = sectionById('querylog');
   const LIMIT = 100;
@@ -14,10 +15,15 @@
   let offset = $state(0);
   let loading = $state(true);
   let error = $state('');
+  let formError = $state('');
 
+  let searchInput = $state('');
   let clientInput = $state('');
   let blockedOnly = $state(false);
-  let applied = $state({ client: '', blocked: false });
+  let applied = $state({ client: '', blocked: false, q: '' });
+  let settings = $state({ retentionDays: 7, anonymizeClients: false });
+  let settingsOpen = $state(false);
+  let notice = $state('');
   // Service id -> name for "service:<id>" reasons; falls back to prettified ids on failure.
   let serviceNames = $state(new Map());
 
@@ -33,6 +39,7 @@
         offset: nextOffset,
         blocked: applied.blocked ? true : undefined,
         client: applied.client || undefined,
+        q: applied.q || undefined,
       });
       if (mine !== seq) return;
       entries = res.entries;
@@ -56,20 +63,56 @@
       .catch(() => {
         // The catalog is optional here; reasons fall back to a prettified id.
       });
+    api
+      .queryLogSettings()
+      .then((s) => {
+        settings = s;
+      })
+      .catch(() => {
+        // The anonymization hint is optional; the log itself still loads.
+      });
   });
 
   function applyFilters(event) {
     event?.preventDefault();
-    applied = { client: clientInput.trim(), blocked: blockedOnly };
+    const q = searchInput.trim();
+    if (q.length > 200) {
+      formError = 'Search text must be 200 characters or fewer.';
+      return;
+    }
+    formError = '';
+    applied = { client: clientInput.trim(), blocked: blockedOnly, q };
     load(0);
   }
 
   function clearFilters() {
+    searchInput = '';
     clientInput = '';
     blockedOnly = false;
-    applied = { client: '', blocked: false };
+    formError = '';
+    applied = { client: '', blocked: false, q: '' };
     load(0);
   }
+
+  function clearSearch() {
+    searchInput = '';
+    formError = '';
+    applied = { ...applied, q: '' };
+    load(0);
+  }
+
+  function openSettings() {
+    notice = '';
+    settingsOpen = true;
+  }
+
+  async function onSettingsSaved(saved) {
+    settings = saved ?? settings;
+    notice = 'Log settings saved.';
+    await load(offset);
+  }
+
+  let hasFilters = $derived(Boolean(applied.q || applied.client || applied.blocked));
 
   function goto(nextOffset) {
     load(Math.max(0, nextOffset));
@@ -84,6 +127,10 @@
 <div class="stack">
   <PageHeader title={meta.title} subtitle={meta.subtitle}>
     {#snippet actions()}
+      <button class="btn" onclick={openSettings}>
+        <Icon name="lock" size={15} />
+        Log settings
+      </button>
       <button class="btn" onclick={() => load(offset)} disabled={loading}>
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
         {loading ? 'Loading…' : 'Refresh'}
@@ -91,8 +138,31 @@
     {/snippet}
   </PageHeader>
 
+  {#if notice}
+    <div class="alert alert-ok" role="status">{notice}</div>
+  {/if}
+
+  {#if settings.anonymizeClients}
+    <p class="small muted row" style="gap: 0.35rem; margin: -0.35rem 0 0; flex-wrap: nowrap; align-items: flex-start">
+      <Icon name="lock" size={13} />
+      <span>Client IPs are anonymized in the log and top-clients statistics.</span>
+    </p>
+  {/if}
+
   <div class="card">
     <form class="form-grid" onsubmit={applyFilters}>
+      <label class="field grow search-field">
+        <span>Search</span>
+        <input
+          type="search"
+          name="q"
+          maxlength="200"
+          placeholder="Search domain, client or reason…"
+          autocomplete="off"
+          aria-label="Search query log"
+          bind:value={searchInput}
+        />
+      </label>
       <label class="field grow">
         <span>Client IP</span>
         <input
@@ -111,6 +181,9 @@
       <button type="submit" class="btn btn-primary" disabled={loading}>Apply filters</button>
       <button type="button" class="btn" onclick={clearFilters} disabled={loading}>Clear</button>
     </form>
+    {#if formError}
+      <div class="alert alert-error" role="alert" style="margin-top: 0.75rem">{formError}</div>
+    {/if}
   </div>
 
   {#if error}
@@ -120,21 +193,32 @@
   <div class="card">
     <div class="card-head">
       <h2>Queries</h2>
-      <span class="small muted" aria-live="polite">
-        {#if total > 0}
-          Showing {fmtInt(first)}–{fmtInt(last)} of {fmtInt(total)}
-        {:else if !loading}
-          0 entries
+      <div class="row" style="gap: 0.4rem 0.6rem">
+        {#if applied.q}
+          <span class="badge badge-info">Search: “{applied.q}”</span>
+          <button type="button" class="btn btn-sm" onclick={clearSearch} disabled={loading}>
+            Clear search
+          </button>
         {/if}
-      </span>
+        <span class="small muted" aria-live="polite">
+          {#if total > 0}
+            Showing {fmtInt(first)}–{fmtInt(last)} of {fmtInt(total)}
+          {:else if !loading}
+            0 entries
+          {/if}
+        </span>
+      </div>
     </div>
 
     {#if loading && entries.length === 0}
       <p class="loading" aria-live="polite">Loading query log…</p>
     {:else if entries.length === 0}
       <p class="empty">
-        {#if applied.client || applied.blocked}
+        {#if hasFilters}
           No queries match these filters.
+          <button type="button" class="btn btn-sm" style="margin-left: 0.5rem" onclick={clearFilters}>
+            Clear filters
+          </button>
         {:else}
           No queries logged yet.
         {/if}
@@ -205,3 +289,5 @@
     </div>
   </div>
 </div>
+
+<QueryLogSettings open={settingsOpen} onclose={() => (settingsOpen = false)} onsaved={onSettingsSaved} />

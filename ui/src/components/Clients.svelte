@@ -1,7 +1,7 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.js';
-  import { fmtInt } from '../lib/format.js';
+  import { fmtInt, fmtPauseUntil } from '../lib/format.js';
   import { categoryLabel } from '../lib/serviceMeta.js';
   import { sectionById } from '../lib/sections.js';
   import Icon from '../lib/Icon.svelte';
@@ -11,6 +11,12 @@
 
   const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const ALL_DAYS = [true, true, true, true, true, true, true];
+  const QUICK_PAUSES = [
+    { minutes: 15, label: '15 min' },
+    { minutes: 30, label: '30 min' },
+    { minutes: 60, label: '1 h' },
+    { minutes: 240, label: '4 h' },
+  ];
 
   let clients = $state([]);
   let lists = $state([]);
@@ -49,6 +55,13 @@
   let editingQuotaId = $state(null);
   let editQuotaMinutes = $state('');
   let editQuotaDays = $state([...ALL_DAYS]);
+
+  // Timed pause dialog state.
+  let pauseTarget = $state(null);
+  let pauseMinutesInput = $state(60);
+  let pauseError = $state('');
+  let pauseSaving = $state(false);
+  let pauseFirstInput = $state(null);
 
   function maskToDays(mask) {
     const m = Number(mask) || 0;
@@ -244,6 +257,9 @@
       ...updated,
       name: updated.name || prev.name,
       ip: updated.ip || prev.ip,
+      paused: updated.paused === undefined ? prev.paused : updated.paused,
+      pausedUntilUnix:
+        updated.pausedUntilUnix === undefined ? prev.pausedUntilUnix : updated.pausedUntilUnix,
       listIds: Array.isArray(updated.listIds) ? updated.listIds : prev.listIds,
       quotas: Array.isArray(updated.quotas) ? updated.quotas : prev.quotas,
       servicesOverride:
@@ -278,19 +294,87 @@
     }
   }
 
-  async function togglePaused(client) {
-    const next = !client.paused;
+  async function pauseIndefinitely(client) {
     rowErrors = { ...rowErrors, [client.id]: '' };
     busy = { ...busy, [client.id]: 'pause' };
-    clients = clients.map((c) => (c.id === client.id ? { ...c, paused: next } : c));
     try {
-      const updated = await api.updateClient(client.id, { paused: next });
-      if (updated && updated.id !== undefined) replaceRow(mergeClient(client, updated), client.id);
+      const updated = await api.updateClient(client.id, { paused: true });
+      if (updated && updated.id !== undefined) {
+        replaceRow(mergeClient(client, updated), client.id);
+      } else {
+        clients = clients.map((c) =>
+          c.id === client.id ? { ...c, paused: true, pausedUntilUnix: null } : c,
+        );
+      }
     } catch (e) {
-      clients = clients.map((c) => (c.id === client.id ? { ...c, paused: client.paused } : c));
       rowErrors = { ...rowErrors, [client.id]: e.message };
     } finally {
       busy = { ...busy, [client.id]: '' };
+    }
+  }
+
+  async function resumePausedClient(client) {
+    rowErrors = { ...rowErrors, [client.id]: '' };
+    busy = { ...busy, [client.id]: 'pause' };
+    try {
+      const updated = await api.resumeClient(client.id);
+      if (updated && updated.id !== undefined) {
+        replaceRow(mergeClient(client, updated), client.id);
+      } else {
+        clients = clients.map((c) =>
+          c.id === client.id ? { ...c, paused: false, pausedUntilUnix: null } : c,
+        );
+      }
+    } catch (e) {
+      rowErrors = { ...rowErrors, [client.id]: e.message };
+    } finally {
+      busy = { ...busy, [client.id]: '' };
+    }
+  }
+
+  function openPauseModal(client) {
+    pauseTarget = client;
+    pauseMinutesInput = 60;
+    pauseError = '';
+    pauseSaving = false;
+    tick().then(() => pauseFirstInput?.focus());
+  }
+
+  function closePauseModal() {
+    if (pauseSaving) return;
+    pauseTarget = null;
+    pauseError = '';
+  }
+
+  function onkeydown(event) {
+    if (pauseTarget && event.key === 'Escape') closePauseModal();
+  }
+
+  async function submitTimedPause(event) {
+    event.preventDefault();
+    if (!pauseTarget || pauseSaving) return;
+    pauseError = '';
+    const mins = Number(pauseMinutesInput);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 10080) {
+      pauseError = 'Minutes must be a whole number between 1 and 10080.';
+      return;
+    }
+    const client = pauseTarget;
+    pauseSaving = true;
+    rowErrors = { ...rowErrors, [client.id]: '' };
+    try {
+      const updated = await api.pauseClient(client.id, mins);
+      if (updated && updated.id !== undefined) {
+        replaceRow(mergeClient(client, updated), client.id);
+      } else {
+        clients = clients.map((c) => (c.id === client.id ? { ...c, paused: true } : c));
+      }
+      pauseTarget = null;
+      pauseError = '';
+    } catch (e) {
+      pauseError = e.message || 'Could not pause client.';
+    } finally {
+      pauseSaving = false;
     }
   }
 
@@ -635,19 +719,42 @@
                   </label>
                 </td>
                 <td>
-                  <div class="row" style="gap: 0.4rem; flex-wrap: nowrap">
+                  <div class="pause-cell">
                     <span class="badge {c.paused ? 'badge-blocked' : 'badge-muted'}" style="white-space: nowrap">
                       {c.paused ? 'Paused' : 'Not paused'}
                     </span>
-                    <button
-                      class="btn btn-sm"
-                      disabled={Boolean(busy[c.id])}
-                      aria-pressed={c.paused}
-                      aria-label={`${c.paused ? 'Resume' : 'Pause'} client ${c.name || c.ip}`}
-                      onclick={() => togglePaused(c)}
-                    >
-                      {busy[c.id] === 'pause' ? '…' : c.paused ? 'Resume' : 'Pause'}
-                    </button>
+                    {#if c.paused && c.pausedUntilUnix}
+                      <span class="small muted">{fmtPauseUntil(c.pausedUntilUnix)}</span>
+                    {/if}
+                    <div class="btn-row">
+                      {#if c.paused}
+                        <button
+                          class="btn btn-sm"
+                          disabled={Boolean(busy[c.id])}
+                          aria-label={`Resume client ${c.name || c.ip}`}
+                          onclick={() => resumePausedClient(c)}
+                        >
+                          {busy[c.id] === 'pause' ? '…' : 'Resume'}
+                        </button>
+                      {:else}
+                        <button
+                          class="btn btn-sm"
+                          disabled={Boolean(busy[c.id])}
+                          aria-label={`Pause client ${c.name || c.ip} indefinitely`}
+                          onclick={() => pauseIndefinitely(c)}
+                        >
+                          {busy[c.id] === 'pause' ? '…' : 'Pause'}
+                        </button>
+                        <button
+                          class="btn btn-sm"
+                          disabled={Boolean(busy[c.id])}
+                          aria-label={`Pause client ${c.name || c.ip} for a set time`}
+                          onclick={() => openPauseModal(c)}
+                        >
+                          Pause for…
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                 </td>
                 <td>
@@ -864,3 +971,72 @@
     {/if}
   </div>
 </div>
+
+<svelte:window {onkeydown} />
+
+{#if pauseTarget}
+  <div
+    class="overlay"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) closePauseModal();
+    }}
+  >
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pause-client-title">
+      <form onsubmit={submitTimedPause} class="stack" style="gap: 0.9rem" novalidate>
+        <div>
+          <h2 id="pause-client-title">Pause {pauseTarget.name || pauseTarget.ip}</h2>
+          <p class="small muted" style="margin-top: 0.25rem">
+            DNS filtering is paused for this client, then resumes automatically. Choose 1–10080
+            minutes.
+          </p>
+        </div>
+
+        {#if pauseError}
+          <div class="alert alert-error" role="alert">{pauseError}</div>
+        {/if}
+
+        <div class="field">
+          <span id="pause-quick-label">Quick durations</span>
+          <div class="row" role="group" aria-labelledby="pause-quick-label">
+            {#each QUICK_PAUSES as opt (opt.minutes)}
+              <button
+                type="button"
+                class="btn btn-sm"
+                class:btn-primary={Number(pauseMinutesInput) === opt.minutes}
+                disabled={pauseSaving}
+                onclick={() => (pauseMinutesInput = opt.minutes)}
+              >
+                {opt.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Minutes</span>
+          <input
+            bind:this={pauseFirstInput}
+            type="number"
+            name="pause-minutes"
+            min="1"
+            max="10080"
+            step="1"
+            bind:value={pauseMinutesInput}
+            disabled={pauseSaving}
+            required
+          />
+        </label>
+
+        <div class="dialog-foot">
+          <button type="button" class="btn" onclick={closePauseModal} disabled={pauseSaving}>
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-primary" disabled={pauseSaving}>
+            {pauseSaving ? 'Pausing…' : 'Pause client'}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}

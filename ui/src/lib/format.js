@@ -140,6 +140,25 @@ export function fmtSchedule(schedule) {
   return `${days} ${start}–${end}${wraps ? ' (next day)' : ''}`;
 }
 
+// "until 14:32 (15 min left)" for a pause expiry timestamp; '' when there is no expiry.
+export function fmtPauseUntil(untilUnix, now = Date.now()) {
+  const d = toDate(untilUnix);
+  if (!d) return '';
+  const leftMs = d.getTime() - now;
+  if (leftMs <= 0) return 'expired';
+  const mins = Math.max(1, Math.ceil(leftMs / 60000));
+  const sameDay = new Date(now).toDateString() === d.toDateString();
+  const when = sameDay
+    ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+  return `until ${when} (${mins} min left)`;
+}
+
 // `service:<id>` reasons become "Service: <Name>"; other reasons render as-is.
 export function fmtReason(reason, serviceNames) {
   if (!reason) return '';
