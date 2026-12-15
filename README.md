@@ -41,14 +41,21 @@ truncation.
 - axum REST API (`crates/api`): status, list CRUD + refresh, client CRUD with
   per-client list assignment, query-log pages, stats. Bearer-token auth
   (mandatory when bound off loopback), JSON errors, exact-path UI serving.
-- Svelte 5 SPA (`ui/`): dashboard, lists, clients, query log, stats; served from
-  `ui/dist` by the API at `/`.
+- Svelte 5 SPA (`ui/`): dashboard, lists, clients, devices, blocked services,
+  WireGuard, Guardian, query log, stats; served from `ui/dist` by the API at `/`.
 - persistent SQLite state for lists and clients; config list settings seed an
   empty database, after which the API is authoritative. Per-client assignment is
   enforced at query time and changes apply immediately.
 - blocked services (`/api/services`): AdGuard Home compatible catalog (~140
   services) with per-service local-time schedules (weekday masks, same-day and
-  past-midnight windows) and per-client overrides that replace the global set.
+  past-midnight windows) and per-client overrides that replace the global set;
+  service blocks are logged with reason `service:<id>` and category `service`.
+- devices (`/api/devices`): passive inventory merging the Linux neighbor table
+  (ARP/NDP over netlink), dnsmasq/ISC/Kea DHCP lease files, configured clients,
+  WireGuard peers and clients seen in the query log. Shows IP, MAC, OUI vendor,
+  hostname, connection, online state, 24h queries and a guessed device type;
+  labels and type overrides persist in the state DB. No active scanning and no
+  PTR lookups; on non-Linux hosts only the non-neighbor sources contribute.
 
 **Guardian Mode**
 - lists carry a `category` and an `action`: `block` lists block matches, `track`
@@ -124,6 +131,14 @@ uses 5300 because macOS mDNS already owns 5353.
 The query log is off until `query_log = "/path/queries.db"` is set; inspect it
 with `sqlite3 queries.db 'select ts,name,blocked from queries order by id desc
 limit 20'`. Blocked queries are logged with `blocked = 1`.
+
+The Devices tab builds its inventory passively, so on a Linux host the Pi must
+share the LAN's broadcast domain with the devices for ARP/NDP MAC addresses to
+appear. To surface hostnames, MACs and lease expiry from DHCP, point
+`dhcp_lease_files` at your dnsmasq/ISC/Kea lease file (when unset, the common
+paths `/var/lib/misc/dnsmasq.leases`, `/var/lib/dhcp/dhcpd.leases` and
+`/var/lib/kea/kea-leases4.csv` are tried if present). Devices routed through
+another router or isolated by guest Wi-Fi show only the IP Ferrous sees.
 
 DoT/DoH are off until their listeners and a certificate are configured. For a
 local test certificate:
