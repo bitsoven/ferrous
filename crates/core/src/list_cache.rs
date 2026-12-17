@@ -43,10 +43,17 @@ pub(crate) fn load(store: &Store, row: &ListRow) -> Option<Engine> {
 
 /// Saves `engine` for `row`. Failures only log a warning: the cache is an
 /// optimization and must never fail a list load.
+#[cfg(test)]
 pub(crate) fn save(store: &Store, row: &ListRow, engine: &Engine) {
     let Some(dir) = store.cache_dir() else {
         return;
     };
+    save_dir(dir, row, engine);
+}
+
+/// Same as [`save`] with an explicit cache directory, so the caller can run
+/// the CPU-heavy snapshot encoding and file write on a blocking thread.
+pub(crate) fn save_dir(dir: &Path, row: &ListRow, engine: &Engine) {
     if let Err(err) = save_in(dir, row, engine) {
         warn!(url = %row.url, error = %err, "could not save list cache snapshot");
     }

@@ -161,7 +161,7 @@ async fn load_pending(
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok((row, Ok((engine, outcome)))) => {
-                if let Err(err) = install_fetched(store, filter, &row, engine, &outcome) {
+                if let Err(err) = install_fetched(store, filter, &row, engine, &outcome).await {
                     warn!(url = %row.url, error = %err, "could not install loaded list");
                 }
             }
@@ -179,8 +179,10 @@ async fn load_pending(
 }
 
 /// Installs a fetched list into the live filter unless the row was deleted,
-/// disabled or rewritten while the fetch was in flight.
-fn install_fetched(
+/// disabled or rewritten while the fetch was in flight. The compiled snapshot
+/// is encoded and written on the blocking pool so a large list cannot stall
+/// DNS/API work on the async runtime while refreshing.
+async fn install_fetched(
     store: &Store,
     filter: &Filter,
     row: &ListRow,
@@ -196,9 +198,22 @@ fn install_fetched(
         return Ok(());
     }
     record(store, &current, outcome);
-    if source::is_remote(&current.url) {
-        list_cache::save(store, &current, &engine);
-    }
+    let engine = if source::is_remote(&current.url) {
+        match store.cache_dir().map(std::path::Path::to_path_buf) {
+            Some(dir) => {
+                let cache_row = current.clone();
+                tokio::task::spawn_blocking(move || {
+                    list_cache::save_dir(&dir, &cache_row, &engine);
+                    engine
+                })
+                .await
+                .map_err(|err| Error::State(format!("list cache save task failed: {err}")))?
+            }
+            None => engine,
+        }
+    } else {
+        engine
+    };
     filter.with_mut(|state| state.set_list(matcher(&current, engine)));
     Ok(())
 }
@@ -285,7 +300,7 @@ async fn refresh_row(
 ) -> LoadOutcome {
     match source::load(client, &row.url, &row.format).await {
         Ok((engine, outcome)) => {
-            if let Err(err) = install_fetched(store, filter, row, engine, &outcome) {
+            if let Err(err) = install_fetched(store, filter, row, engine, &outcome).await {
                 warn!(url = %row.url, error = %err, "could not install refreshed list");
             }
             outcome
@@ -345,7 +360,7 @@ pub async fn install_list(
 ) -> Result<()> {
     let row = store.list(id)?.ok_or(Error::NotFound)?;
     match source::load(client, &row.url, &row.format).await {
-        Ok((engine, outcome)) => install_fetched(store, filter, &row, engine, &outcome),
+        Ok((engine, outcome)) => install_fetched(store, filter, &row, engine, &outcome).await,
         Err(err) => {
             let outcome = LoadOutcome {
                 error: Some(err.clone()),

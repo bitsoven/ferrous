@@ -502,6 +502,29 @@ async function main() {
     shortcutsReady,
     'shortcut cards did not render',
   );
+  const safetyButton = parentalCard.getByRole('button', { name: /Turn (on|off) Safe Search/ });
+  const safetyReady = await poll(
+    async () => (await safetyButton.count()) > 0 && safetyButton.first().isVisible(),
+    8000,
+  );
+  check('Safe Search toggle is available', safetyReady, 'Safe Search button did not appear');
+  if (safetyReady) {
+    const before = (await safetyButton.first().innerText()).trim();
+    const expected = before.includes('Turn on') ? 'Turn off Safe Search' : 'Turn on Safe Search';
+    await safetyButton.first().click();
+    const toggled = await poll(
+      async () => (await safetyButton.first().innerText()).trim().includes(expected),
+      5000,
+    );
+    check('Safe Search can be turned off and on', toggled, `button did not switch to ${expected}`);
+    if (toggled) {
+      await safetyButton.first().click();
+      await poll(
+        async () => (await safetyButton.first().innerText()).trim().includes(before),
+        5000,
+      );
+    }
+  }
   await shot(page, '03-presets');
   await clickHubTab(page, 'Blocked services');
   await assertH1(page, 'Blocked services');

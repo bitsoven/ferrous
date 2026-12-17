@@ -64,8 +64,8 @@ fn engine_blocking(domain: &str) -> ferrous_blocklist::Engine {
     engine
 }
 
-#[test]
-fn install_fetched_discards_stale_rows_without_recording() {
+#[tokio::test]
+async fn install_fetched_discards_stale_rows_without_recording() {
     let ip: std::net::IpAddr = "192.0.2.60".parse().expect("ip");
     let outcome = LoadOutcome {
         blocked: 1,
@@ -84,6 +84,7 @@ fn install_fetched_discards_stale_rows_without_recording() {
         engine_blocking("ads.example"),
         &outcome,
     )
+    .await
     .expect("install");
     assert_eq!(
         fresh_filter.classify(ip, "ads.example"),
@@ -123,6 +124,7 @@ fn install_fetched_discards_stale_rows_without_recording() {
             engine_blocking("ads.example"),
             &outcome,
         )
+        .await
         .expect("discard");
         assert_eq!(
             filter.classify(ip, "ads.example"),

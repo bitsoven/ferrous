@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { api } from '../lib/api.js';
   import { sectionById } from '../lib/sections.js';
   import { dnsApi } from '../lib/apiDns.js';
   import Icon from '../lib/Icon.svelte';
@@ -50,6 +51,7 @@
 
   let rules = $state([]);
   let presets = $state([]);
+  let listRows = $state([]);
   let installedUrls = $state(new Set());
   let blocking = $state({ mode: 'default', ipv4: null, ipv6: null });
   let loaded = $state({ rules: false, presets: false, blocking: false });
@@ -71,7 +73,7 @@
   let safetyError = $state('');
   let safetyNotice = $state('');
   let bulkBusy = $state(''); // 'parental' | 'security' | ''
-  let bulkProgress = $state({ key: '', done: 0, total: 0 });
+  let bulkProgress = $state({ key: '', done: 0, total: 0, action: '' });
   let bulkErrors = $state({ parental: '', security: '' });
   let bulkWarnings = $state({ parental: '', security: '' });
   let bulkNotices = $state({ parental: '', security: '' });
@@ -122,6 +124,16 @@
   );
   const securityInstalled = $derived(
     securityPresets.filter((p) => installedUrls.has(urlKey(p.url))).length,
+  );
+  const adultEnabled = $derived(
+    adultPresets.filter((p) =>
+      listRows.some((l) => urlKey(l.url) === urlKey(p.url) && l.enabled),
+    ).length,
+  );
+  const securityEnabled = $derived(
+    securityPresets.filter((p) =>
+      listRows.some((l) => urlKey(l.url) === urlKey(p.url) && l.enabled),
+    ).length,
   );
   const anyInstalling = $derived(Object.keys(installing).length > 0);
   const allowPreview = $derived(previewAllowEntry(newAllowText));
@@ -186,6 +198,7 @@
     }
 
     if (listsRes.status === 'fulfilled') {
+      listRows = listsRes.value;
       installedUrls = new Set(listsRes.value.map((l) => urlKey(l.url)));
       errors.lists = '';
     } else {
@@ -215,15 +228,15 @@
     }
   }
 
-  async function enableSafeSearch() {
-    if (safeSaving || !safeLoaded || safeEnabled) return;
+  async function setSafeSearch(enabled) {
+    if (safeSaving || !safeLoaded || safeEnabled === enabled) return;
     safeSaving = true;
     safetyError = '';
     safetyNotice = '';
     try {
-      const res = await dnsApi.saveSafety(true);
+      const res = await dnsApi.saveSafety(enabled);
       safeEnabled = Boolean(res.safeSearchEnabled);
-      safetyNotice = safeEnabled ? 'Safe Search is on.' : '';
+      safetyNotice = safeEnabled ? 'Safe Search is on.' : 'Safe Search is off.';
     } catch (e) {
       safetyError = messageOf(e);
     } finally {
@@ -235,23 +248,105 @@
     return key === 'parental' ? adultPresets : securityPresets;
   }
 
-  async function installGroup(key) {
-    if (bulkBusy || anyInstalling) return;
-    const missing = presetsForGroup(key).filter((p) => !isInstalled(p));
-    if (missing.length === 0) return;
+  function listsForGroup(key) {
+    const keys = new Set(presetsForGroup(key).map((p) => urlKey(p.url)));
+    return listRows.filter((l) => keys.has(urlKey(l.url)));
+  }
+
+  function replaceListRow(updated, id, fallback) {
+    listRows = listRows.map((l) =>
+      l.id === id
+        ? updated && updated.id !== undefined
+          ? updated
+          : { ...l, ...fallback }
+        : l,
+    );
+  }
+
+  function clearGroupMessages(key) {
     bulkErrors = { ...bulkErrors, [key]: '' };
     bulkWarnings = { ...bulkWarnings, [key]: '' };
     bulkNotices = { ...bulkNotices, [key]: '' };
     presetNotice = '';
+  }
+
+  function groupFailed(key, failures, verb) {
+    if (failures.length === 0) return;
+    bulkErrors = {
+      ...bulkErrors,
+      [key]: `Could not ${verb} ${failures.length} ${failures.length === 1 ? 'list' : 'lists'}: ${failures.join('; ')}`,
+    };
+  }
+
+  async function turnOffGroup(key) {
+    if (bulkBusy || anyInstalling) return;
+    const groupPresets = presetsForGroup(key);
+    const targets = listsForGroup(key).filter((l) => l.enabled);
+    if (targets.length === 0) return;
+    clearGroupMessages(key);
     bulkBusy = key;
-    bulkProgress = { key, done: 0, total: missing.length };
+    const total = targets.length;
+    bulkProgress = { key, done: 0, total, action: 'off' };
+    const failures = [];
+    let disabled = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const list = targets[i];
+        bulkProgress = { key, done: i + 1, total, action: 'off' };
+        const preset = groupPresets.find((p) => urlKey(p.url) === urlKey(list.url));
+        try {
+          const updated = await api.updateList(list.id, { enabled: false });
+          replaceListRow(updated, list.id, { enabled: false });
+          disabled++;
+        } catch (e) {
+          failures.push(`${preset?.name || list.url} (${messageOf(e)})`);
+        }
+      }
+      await refreshLists();
+      groupFailed(key, failures, 'turn off');
+      if (disabled > 0) {
+        bulkNotices = {
+          ...bulkNotices,
+          [key]: `Turned off ${disabled} of ${total} ${total === 1 ? 'list' : 'lists'}.`,
+        };
+      }
+    } finally {
+      bulkBusy = '';
+      bulkProgress = { key: '', done: 0, total: 0, action: '' };
+    }
+  }
+
+  async function installGroup(key) {
+    if (bulkBusy || anyInstalling) return;
+    const groupPresets = presetsForGroup(key);
+    const toEnable = listsForGroup(key).filter((l) => !l.enabled);
+    const missing = groupPresets.filter((p) => !isInstalled(p));
+    const total = toEnable.length + missing.length;
+    if (total === 0) return;
+    clearGroupMessages(key);
+    bulkBusy = key;
+    bulkProgress = { key, done: 0, total, action: 'on' };
     const failures = [];
     const warnings = [];
+    let enabled = 0;
     let added = 0;
+    let done = 0;
     try {
-      for (let i = 0; i < missing.length; i++) {
-        const p = missing[i];
-        bulkProgress = { key, done: i + 1, total: missing.length };
+      for (const list of toEnable) {
+        done++;
+        bulkProgress = { key, done, total, action: 'on' };
+        const preset = groupPresets.find((p) => urlKey(p.url) === urlKey(list.url));
+        try {
+          const updated = await api.updateList(list.id, { enabled: true });
+          replaceListRow(updated, list.id, { enabled: true });
+          enabled++;
+        } catch (e) {
+          failures.push(`${preset?.name || list.url} (${messageOf(e)})`);
+        }
+      }
+      for (const p of missing) {
+        done++;
+        bulkProgress = { key, done, total, action: 'on' };
         installing = { ...installing, [p.id]: true };
         installErrors = { ...installErrors, [p.id]: '' };
         installWarnings = { ...installWarnings, [p.id]: '' };
@@ -273,27 +368,25 @@
         }
       }
       await refreshLists();
-      if (failures.length) {
-        bulkErrors = {
-          ...bulkErrors,
-          [key]: `Could not install ${failures.length} ${failures.length === 1 ? 'list' : 'lists'}: ${failures.join('; ')}`,
-        };
-      }
+      groupFailed(key, failures, 'install');
       if (warnings.length) {
         bulkWarnings = {
           ...bulkWarnings,
           [key]: `Installed, but the first fetch reported an error: ${warnings.join('; ')}`,
         };
       }
-      if (added > 0) {
+      const parts = [];
+      if (enabled > 0) parts.push(`enabled ${enabled}`);
+      if (added > 0) parts.push(`installed ${added}`);
+      if (parts.length > 0) {
         bulkNotices = {
           ...bulkNotices,
-          [key]: `Installed ${added} of ${missing.length} ${missing.length === 1 ? 'list' : 'lists'}.`,
+          [key]: `${parts.join(' and ')} of ${total} ${total === 1 ? 'list' : 'lists'}.`,
         };
       }
     } finally {
       bulkBusy = '';
-      bulkProgress = { key: '', done: 0, total: 0 };
+      bulkProgress = { key: '', done: 0, total: 0, action: '' };
     }
   }
 
@@ -309,6 +402,7 @@
   async function refreshLists() {
     try {
       const lists = await apiFilters.lists();
+      listRows = lists;
       installedUrls = new Set(lists.map((l) => urlKey(l.url)));
       errors.lists = '';
     } catch (e) {
@@ -326,6 +420,7 @@
       const created = await apiFilters.installPreset(preset);
       try {
         const lists = await apiFilters.lists();
+        listRows = lists;
         installedUrls = new Set(lists.map((l) => urlKey(l.url)));
         errors.lists = '';
       } catch (e) {
@@ -688,14 +783,18 @@
         <div class="shortcut-grid">
           <article
             class="card shortcut-card"
-            class:is-complete={adultPresets.length > 0 && adultInstalled === adultPresets.length}
+            class:is-complete={adultPresets.length > 0 &&
+              adultInstalled === adultPresets.length &&
+              adultEnabled === adultPresets.length}
           >
             <div class="shortcut-head">
               <span class="shortcut-icon" aria-hidden="true"><Icon name="shield" size={20} /></span>
               <div class="shortcut-title-wrap">
                 <h2>Parental control</h2>
-                {#if adultPresets.length > 0 && adultInstalled === adultPresets.length}
-                  <span class="badge badge-allowed"><Icon name="check" size={12} /> Complete</span>
+                {#if adultPresets.length > 0 && adultInstalled === adultPresets.length && adultEnabled === adultPresets.length}
+                  <span class="badge badge-allowed"><Icon name="check" size={12} /> On</span>
+                {:else if adultPresets.length > 0 && adultInstalled === adultPresets.length}
+                  <span class="badge badge-muted">{adultEnabled} of {adultPresets.length} on</span>
                 {:else}
                   <span class="badge badge-muted">{adultInstalled} of {adultPresets.length} installed</span>
                 {/if}
@@ -707,21 +806,21 @@
             <button
               type="button"
               class="btn btn-sm shortcut-btn"
-              class:is-complete={adultPresets.length > 0 && adultInstalled === adultPresets.length}
-              disabled={adultPresets.length === 0 || bulkBusy !== '' || anyInstalling || adultInstalled === adultPresets.length}
-              aria-busy={bulkBusy === 'parental' && bulkProgress.key === 'parental' ? 'true' : 'false'}
-              onclick={() => installGroup('parental')}
+              disabled={adultPresets.length === 0 || bulkBusy !== '' || anyInstalling}
+              aria-busy={bulkBusy === 'parental' ? 'true' : 'false'}
+              onclick={() => (adultEnabled > 0 ? turnOffGroup('parental') : installGroup('parental'))}
             >
-              {#if adultPresets.length > 0 && adultInstalled === adultPresets.length}
-                <Icon name="check" size={15} /> All installed
+              {#if adultPresets.length === 0}
+                <Icon name="ban" size={15} /> No adult lists available
               {:else if bulkBusy === 'parental' && bulkProgress.key === 'parental'}
                 <Icon name="refresh" size={15} class="spin" />
-                Installing {bulkProgress.done} of {bulkProgress.total}…
-              {:else if adultPresets.length === 0}
-                <Icon name="ban" size={15} /> No adult lists available
+                {bulkProgress.action === 'off' ? 'Turning off' : 'Updating'} {bulkProgress.done} of {bulkProgress.total}…
+              {:else if adultEnabled > 0}
+                <Icon name="ban" size={15} /> Turn off parental control
+              {:else if adultInstalled === adultPresets.length}
+                <Icon name="shield" size={15} /> Turn on all adult lists
               {:else}
-                <Icon name={bulkBusy ? 'refresh' : 'plus'} size={15} class={bulkBusy ? 'spin' : ''} />
-                Install all adult lists
+                <Icon name="plus" size={15} /> Install all adult lists
               {/if}
             </button>
             {#if bulkErrors.parental}
@@ -765,8 +864,19 @@
                     <Icon name="refresh" size={14} class={safeLoading ? 'spin' : ''} /> Retry
                   </button>
                 {:else if safeEnabled}
-                  <button type="button" class="btn btn-sm safe-on-btn" disabled>
-                    <Icon name="check" size={14} /> Safe Search is on
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    disabled={safeSaving}
+                    aria-busy={safeSaving ? 'true' : 'false'}
+                    onclick={() => setSafeSearch(false)}
+                  >
+                    <Icon
+                      name={safeSaving ? 'refresh' : 'ban'}
+                      size={14}
+                      class={safeSaving ? 'spin' : ''}
+                    />
+                    {safeSaving ? 'Turning off…' : 'Turn off Safe Search'}
                   </button>
                 {:else}
                   <button
@@ -774,7 +884,7 @@
                     class="btn btn-sm"
                     disabled={safeSaving}
                     aria-busy={safeSaving ? 'true' : 'false'}
-                    onclick={enableSafeSearch}
+                    onclick={() => setSafeSearch(true)}
                   >
                     <Icon
                       name={safeSaving ? 'refresh' : 'shield'}
@@ -802,7 +912,9 @@
 
           <article
             class="card shortcut-card"
-            class:is-complete={securityPresets.length > 0 && securityInstalled === securityPresets.length}
+            class:is-complete={securityPresets.length > 0 &&
+              securityInstalled === securityPresets.length &&
+              securityEnabled === securityPresets.length}
           >
             <div class="shortcut-head">
               <span class="shortcut-icon shortcut-icon-danger" aria-hidden="true">
@@ -810,8 +922,10 @@
               </span>
               <div class="shortcut-title-wrap">
                 <h2>Safe Browsing</h2>
-                {#if securityPresets.length > 0 && securityInstalled === securityPresets.length}
-                  <span class="badge badge-allowed"><Icon name="check" size={12} /> Complete</span>
+                {#if securityPresets.length > 0 && securityInstalled === securityPresets.length && securityEnabled === securityPresets.length}
+                  <span class="badge badge-allowed"><Icon name="check" size={12} /> On</span>
+                {:else if securityPresets.length > 0 && securityInstalled === securityPresets.length}
+                  <span class="badge badge-muted">{securityEnabled} of {securityPresets.length} on</span>
                 {:else}
                   <span class="badge badge-muted">{securityInstalled} of {securityPresets.length} installed</span>
                 {/if}
@@ -823,21 +937,21 @@
             <button
               type="button"
               class="btn btn-sm shortcut-btn"
-              class:is-complete={securityPresets.length > 0 && securityInstalled === securityPresets.length}
-              disabled={securityPresets.length === 0 || bulkBusy !== '' || anyInstalling || securityInstalled === securityPresets.length}
-              aria-busy={bulkBusy === 'security' && bulkProgress.key === 'security' ? 'true' : 'false'}
-              onclick={() => installGroup('security')}
+              disabled={securityPresets.length === 0 || bulkBusy !== '' || anyInstalling}
+              aria-busy={bulkBusy === 'security' ? 'true' : 'false'}
+              onclick={() => (securityEnabled > 0 ? turnOffGroup('security') : installGroup('security'))}
             >
-              {#if securityPresets.length > 0 && securityInstalled === securityPresets.length}
-                <Icon name="check" size={15} /> All installed
+              {#if securityPresets.length === 0}
+                <Icon name="ban" size={15} /> No security lists available
               {:else if bulkBusy === 'security' && bulkProgress.key === 'security'}
                 <Icon name="refresh" size={15} class="spin" />
-                Installing {bulkProgress.done} of {bulkProgress.total}…
-              {:else if securityPresets.length === 0}
-                <Icon name="ban" size={15} /> No security lists available
+                {bulkProgress.action === 'off' ? 'Turning off' : 'Updating'} {bulkProgress.done} of {bulkProgress.total}…
+              {:else if securityEnabled > 0}
+                <Icon name="ban" size={15} /> Turn off Safe Browsing
+              {:else if securityInstalled === securityPresets.length}
+                <Icon name="shield" size={15} /> Turn on all security lists
               {:else}
-                <Icon name={bulkBusy ? 'refresh' : 'plus'} size={15} class={bulkBusy ? 'spin' : ''} />
-                Install all security lists
+                <Icon name="plus" size={15} /> Install all security lists
               {/if}
             </button>
             {#if bulkErrors.security}
@@ -1837,14 +1951,6 @@
     text-align: left;
   }
 
-  .shortcut-btn.is-complete:disabled {
-    opacity: 1;
-    color: var(--ok);
-    background: var(--ok-soft);
-    border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
-    box-shadow: none;
-  }
-
   .shortcut-card .alert {
     margin: 0;
   }
@@ -1885,14 +1991,6 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-  }
-
-  .safe-on-btn:disabled {
-    opacity: 1;
-    color: var(--ok);
-    background: var(--ok-soft);
-    border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
-    box-shadow: none;
   }
 
   @media (max-width: 860px) {
