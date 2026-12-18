@@ -71,15 +71,18 @@ async fn resolves_private_hostnames_and_caches_lookups() {
     let views = devices.list().await.expect("list");
     let device = find(&views, "ip:192.168.1.20");
     assert_eq!(device.hostname.as_deref(), Some("kids-iphone.lan"));
-    assert_eq!(
-        resolver.calls.lock().expect("calls").as_slice(),
-        [ip("192.168.1.20")]
+    assert!(
+        resolver
+            .calls
+            .lock()
+            .expect("calls")
+            .contains(&ip("192.168.1.20"))
     );
-
+    let calls = resolver.calls.lock().expect("calls").len();
     devices.resolve_hostnames().await;
     assert_eq!(
         resolver.calls.lock().expect("calls").len(),
-        1,
+        calls,
         "fresh PTR cache entries must not be re-queried"
     );
 

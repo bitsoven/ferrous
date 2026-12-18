@@ -163,7 +163,7 @@ impl Devices {
             let Some(ip) = record.ip else {
                 continue;
             };
-            if record.hostname.is_some() || !crate::dns_settings::is_private_ip(ip) {
+            if record.hostname.is_some() || !Self::is_ptr_target(ip) {
                 continue;
             }
             let fresh = state.ptr.get(&ip).is_some_and(|entry| {
@@ -179,6 +179,14 @@ impl Devices {
             }
         }
         ips.into_iter().take(MAX_PTR_LOOKUPS).collect()
+    }
+
+    fn is_ptr_target(ip: IpAddr) -> bool {
+        let unicast = match ip {
+            IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_broadcast() && !v4.is_multicast(),
+            IpAddr::V6(v6) => !v6.is_unspecified() && !v6.is_multicast(),
+        };
+        unicast && crate::dns_settings::is_private_ip(ip)
     }
 
     /// Best display name for each discovered client IP, for query-log/stat
