@@ -17,21 +17,22 @@ use tokio::net::UdpSocket;
 /// response apart from a synthesized block response.
 pub const UPSTREAM_A: std::net::Ipv4Addr = std::net::Ipv4Addr::new(203, 0, 113, 5);
 
-/// Picks a port that is free for both TCP and UDP on loopback. A process-wide
-/// sequence seeded from the pid avoids handing out the same freshly-closed
-/// OS ephemeral port to parallel tests (the source of rare AddrInUse flakes).
+/// Picks a port that is free for both TCP and UDP on loopback. Ports come from
+/// a pid-derived block below the OS ephemeral range so parallel test binaries
+/// do not hand out the same port between probe and server bind, and client
+/// sockets cannot be assigned our server ports.
 pub fn free_port() -> SocketAddr {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    const START: u32 = 20_000;
-    const SPAN: u32 = 30_000;
-    const STRIDE: u32 = 7_919;
+    const START: u32 = 10_000;
+    const BLOCKS: u32 = 200;
+    const BLOCK_SIZE: u32 = 100;
 
-    let seed = std::process::id().wrapping_mul(2_654_435_761) % SPAN;
-    for _ in 0..SPAN {
-        let step = NEXT.fetch_add(1, Ordering::Relaxed);
-        let port = (START + (seed + step.wrapping_mul(STRIDE)) % SPAN) as u16;
+    let base = START + (std::process::id() % BLOCKS) * BLOCK_SIZE;
+    for _ in 0..BLOCK_SIZE {
+        let offset = NEXT.fetch_add(1, Ordering::Relaxed) % BLOCK_SIZE;
+        let port = (base + offset) as u16;
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let udp = std::net::UdpSocket::bind(addr);
         let tcp = std::net::TcpListener::bind(addr);
