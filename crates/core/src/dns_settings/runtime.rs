@@ -150,6 +150,10 @@ impl RuntimeDns {
         self.enable_ipv6
     }
 
+    pub(crate) fn has_private_reverse(&self) -> bool {
+        !self.private_reverse.is_empty()
+    }
+
     /// Disallowed wins over allowed; an empty allowed list allows everyone.
     pub(crate) fn permits_client(&self, client: IpAddr) -> bool {
         if self

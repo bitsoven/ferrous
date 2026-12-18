@@ -37,12 +37,12 @@ async fn wait_for_api(http: &reqwest::Client, base: &str) {
     panic!("admin API never became ready");
 }
 
-async fn start(
+async fn start_on(
+    upstream: std::net::SocketAddr,
     db: &Path,
     leases: &Path,
     api_addr: std::net::SocketAddr,
 ) -> tokio::sync::oneshot::Sender<()> {
-    let (upstream, _hits) = common::spawn_counting_sink_upstream();
     let db = db.to_path_buf();
     let leases = leases.to_path_buf();
     let (_listen, shutdown) = common::start_server(upstream, move |config| {
@@ -54,15 +54,54 @@ async fn start(
     shutdown
 }
 
+async fn start(
+    db: &Path,
+    leases: &Path,
+    api_addr: std::net::SocketAddr,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (upstream, _hits) = common::spawn_counting_sink_upstream();
+    start_on(upstream, db, leases, api_addr).await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ptr_resolves_hostname_for_private_clients() {
     let db = temp_path("ptr-state", "db");
     let leases = temp_path("ptr-leases", "txt");
-    std::fs::write(&leases, "0 * 127.0.0.1 * *\n").expect("write leases");
-    let api_addr = common::free_tcp_port();
+    std::fs::write(&leases, "0 * 192.168.1.50 * *\n").expect("write leases");
+    let (upstream, _hits) = common::spawn_counting_sink_upstream();
     let http = reqwest::Client::new();
+
+    // Private reverse DNS is opt-in through the DNS settings, so first save
+    // the mock upstream as the private reverse server, then restart.
+    let api_addr = common::free_tcp_port();
     let base = format!("http://{api_addr}");
-    let shutdown = start(&db, &leases, api_addr).await;
+    let shutdown = start_on(upstream, &db, &leases, api_addr).await;
+    wait_for_api(&http, &base).await;
+    let mut dns = json_of(
+        http.get(format!("{base}/api/dns"))
+            .send()
+            .await
+            .expect("dns"),
+    )
+    .await;
+    dns["privateReverseServers"] = json!([format!("udp://{upstream}")]);
+    let saved = http
+        .put(format!("{base}/api/dns"))
+        .json(&dns)
+        .send()
+        .await
+        .expect("put dns");
+    assert!(
+        saved.status().is_success(),
+        "save private reverse: {}",
+        saved.status()
+    );
+    drop(shutdown);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let api_addr = common::free_tcp_port();
+    let base = format!("http://{api_addr}");
+    let shutdown = start_on(upstream, &db, &leases, api_addr).await;
     wait_for_api(&http, &base).await;
 
     let mut found = None;
@@ -76,7 +115,7 @@ async fn ptr_resolves_hostname_for_private_clients() {
         .await;
         found = devices.as_array().and_then(|list| {
             list.iter()
-                .find(|device| device["key"] == "ip:127.0.0.1")
+                .find(|device| device["key"] == "ip:192.168.1.50")
                 .and_then(|device| device["hostname"].as_str().map(str::to_string))
         });
         if found.is_some() {

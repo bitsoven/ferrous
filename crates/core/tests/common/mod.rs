@@ -87,7 +87,15 @@ pub fn spawn_counting_sink(ttl: u32) -> (SocketAddr, Arc<AtomicUsize>) {
                 let Ok(request) = Message::from_vec(&buffer[..read]) else {
                     continue;
                 };
-                counter.fetch_add(1, Ordering::Relaxed);
+                // Background device hostname lookups use PTR queries; they are
+                // infrastructure, not the forwarded client queries tests count.
+                let counted = request
+                    .queries
+                    .first()
+                    .is_none_or(|query| query.query_type() != RecordType::PTR);
+                if counted {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
                 let response = sink_reply(&request, ttl);
                 socket.send_to(&response, peer).await.expect("sink send");
             }

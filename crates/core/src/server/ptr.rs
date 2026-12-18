@@ -11,10 +11,18 @@ use hickory_server::server::Request;
 
 use super::Forwarder;
 use super::query::query_meta;
+use crate::dns_settings::runtime;
 
 #[async_trait::async_trait]
 impl crate::devices::HostnameResolver for Forwarder {
+    fn is_configured(&self) -> bool {
+        runtime::current(&self.dns).has_private_reverse()
+    }
+
     async fn lookup_hostname(&self, ip: IpAddr) -> Option<String> {
+        if !self.is_configured() {
+            return None;
+        }
         self.resolve_ptr(ip).await
     }
 }

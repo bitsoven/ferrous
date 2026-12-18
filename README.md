@@ -104,10 +104,9 @@ truncation.
   hostname, connection, online state, 24h queries and a guessed device type;
   labels and type overrides persist in the state DB, and labels/hostnames are
   also shown beside client IPs in the query log and dashboard top clients.
-  Private client IPs without a DHCP hostname get a background, cached reverse-DNS
-  (PTR) lookup through the configured private reverse servers or upstreams; no
-  active network scanning. On non-Linux hosts only the non-neighbor sources
-  contribute. If the netlink socket is unavailable (for example a sandbox
+  Private client IPs without a DHCP hostname get background, cached reverse-DNS
+  (PTR) lookups when private reverse servers are configured; no active network
+  scanning. On non-Linux hosts only the non-neighbor sources contribute. If the netlink socket is unavailable (for example a sandbox
   without `AF_NETLINK`), discovery falls back to `/proc/net/arp` (IPv4 only)
   and logs once; the shipped systemd unit allows `AF_NETLINK`.
 - encryption (`/api/encryption`): DoT/DoH listener settings (listen addresses,

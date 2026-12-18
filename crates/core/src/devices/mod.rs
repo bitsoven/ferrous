@@ -39,6 +39,10 @@ const MAX_PTR_LOOKUPS: usize = 32;
 
 #[async_trait::async_trait]
 pub(crate) trait HostnameResolver: Send + Sync {
+    fn is_configured(&self) -> bool {
+        true
+    }
+
     async fn lookup_hostname(&self, ip: IpAddr) -> Option<String>;
 }
 
@@ -118,6 +122,9 @@ impl Devices {
         let Some(resolver) = self.resolver.clone() else {
             return;
         };
+        if !resolver.is_configured() {
+            return;
+        }
         let ips = self.ptr_candidates();
         if ips.is_empty() {
             return;
@@ -163,7 +170,8 @@ impl Devices {
             let Some(ip) = record.ip else {
                 continue;
             };
-            if record.hostname.is_some() || !Self::is_ptr_target(ip) {
+            let has_client_source = record.sources.iter().any(|source| source != "neighbor");
+            if record.hostname.is_some() || !has_client_source || !Self::is_ptr_target(ip) {
                 continue;
             }
             let fresh = state.ptr.get(&ip).is_some_and(|entry| {
@@ -183,8 +191,13 @@ impl Devices {
 
     fn is_ptr_target(ip: IpAddr) -> bool {
         let unicast = match ip {
-            IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_broadcast() && !v4.is_multicast(),
-            IpAddr::V6(v6) => !v6.is_unspecified() && !v6.is_multicast(),
+            IpAddr::V4(v4) => {
+                !v4.is_unspecified()
+                    && !v4.is_loopback()
+                    && !v4.is_broadcast()
+                    && !v4.is_multicast()
+            }
+            IpAddr::V6(v6) => !v6.is_unspecified() && !v6.is_loopback() && !v6.is_multicast(),
         };
         unicast && crate::dns_settings::is_private_ip(ip)
     }
