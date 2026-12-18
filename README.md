@@ -104,9 +104,10 @@ truncation.
   hostname, connection, online state, 24h queries and a guessed device type;
   labels and type overrides persist in the state DB, and labels/hostnames are
   also shown beside client IPs in the query log and dashboard top clients.
-  Private client IPs without a DHCP hostname get background, cached reverse-DNS
-  (PTR) lookups when private reverse servers are configured; no active network
-  scanning. On non-Linux hosts only the non-neighbor sources contribute. If the netlink socket is unavailable (for example a sandbox
+  Private client IPs without a DHCP hostname get background, cached hostname
+  lookups (reverse DNS via configured private reverse servers or the default
+  gateway, direct mDNS and NetBIOS queries to the device); no subnet scanning.
+  On non-Linux hosts only the non-neighbor sources contribute. If the netlink socket is unavailable (for example a sandbox
   without `AF_NETLINK`), discovery falls back to `/proc/net/arp` (IPv4 only)
   and logs once; the shipped systemd unit allows `AF_NETLINK`.
 - encryption (`/api/encryption`): DoT/DoH listener settings (listen addresses,
@@ -239,11 +240,12 @@ to merge an external server's leases, point
 `dhcp_lease_files` at your dnsmasq/ISC/Kea lease file (when unset, the common
 paths `/var/lib/misc/dnsmasq.leases`, `/var/lib/dhcp/dhcpd.leases` and
 `/var/lib/kea/kea-leases4.csv` are tried if present). For private IPs with no
-lease hostname, Ferrous also tries reverse DNS (PTR) in the background; point
-`privateReverseServers` at your router's DNS if it serves local names. Devices
-whose names still cannot be resolved show only the IP Ferrous sees until you
-give them a label on the Devices tab; labels then appear in the query log and
-dashboard top clients too.
+lease hostname, Ferrous also tries background hostname discovery: configured
+`privateReverseServers`, the default gateway's DNS, direct mDNS and NetBIOS
+queries to the device. Devices that do not answer any of these (for example
+phones with private addresses asleep or blocking local queries) show only the
+IP Ferrous sees until you give them a label on the Devices tab; labels then
+appear in the query log and dashboard top clients too.
 
 DoT/DoH are off until a certificate and listener addresses are configured in
 the **Encryption** tab (or `/api/encryption`): upload a PEM certificate/key or

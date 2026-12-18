@@ -39,10 +39,6 @@ const MAX_PTR_LOOKUPS: usize = 32;
 
 #[async_trait::async_trait]
 pub(crate) trait HostnameResolver: Send + Sync {
-    fn is_configured(&self) -> bool {
-        true
-    }
-
     async fn lookup_hostname(&self, ip: IpAddr) -> Option<String>;
 }
 
@@ -122,9 +118,6 @@ impl Devices {
         let Some(resolver) = self.resolver.clone() else {
             return;
         };
-        if !resolver.is_configured() {
-            return;
-        }
         let ips = self.ptr_candidates();
         if ips.is_empty() {
             return;

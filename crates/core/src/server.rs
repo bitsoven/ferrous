@@ -24,6 +24,7 @@ use crate::wg_bridge::SharedForwarder;
 
 mod forward;
 mod handler;
+mod lan;
 mod ptr;
 pub(crate) mod query;
 
