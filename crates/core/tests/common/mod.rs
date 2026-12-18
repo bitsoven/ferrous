@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use ferrous_core::Config;
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
-use hickory_proto::rr::rdata::A;
+use hickory_proto::rr::rdata::{A, PTR};
 use hickory_proto::rr::{RData, Record, RecordType};
 use tokio::net::UdpSocket;
 
@@ -108,6 +108,14 @@ fn sink_reply(request: &Message, ttl: u32) -> Vec<u8> {
         && query.query_type() == RecordType::A
     {
         let record = Record::from_rdata(query.name().clone(), ttl, RData::A(A(UPSTREAM_A)));
+        response.add_answer(record);
+    }
+    if let Some(query) = request.queries.first()
+        && query.query_type() == RecordType::PTR
+        && query.name().to_ascii().ends_with(".in-addr.arpa.")
+    {
+        let target = "phone.lan.".parse().expect("valid PTR target");
+        let record = Record::from_rdata(query.name().clone(), ttl, RData::PTR(PTR(target)));
         response.add_answer(record);
     }
     response.to_vec().expect("sink encodes")

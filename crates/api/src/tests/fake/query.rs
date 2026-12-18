@@ -14,6 +14,7 @@ pub(super) fn query_log(
         QueryEntry {
             ts: 1_700_000_100,
             client: "192.168.1.10".into(),
+            client_name: None,
             name: "ads.example.com".into(),
             qtype: 1,
             rcode: 3,
@@ -25,6 +26,7 @@ pub(super) fn query_log(
         QueryEntry {
             ts: 1_700_000_101,
             client: "192.168.1.11".into(),
+            client_name: None,
             name: "example.org".into(),
             qtype: 28,
             rcode: 0,
@@ -85,20 +87,24 @@ pub(super) fn stats(backend: &FakeBackend, query: StatsQuery) -> Result<StatsVie
         top_blocked: vec![CountItem {
             key: "ads.example.com".into(),
             count: 7,
+            label: None,
         }],
         top_queried: vec![
             CountItem {
                 key: "ads.example.com".into(),
                 count: 7,
+                label: None,
             },
             CountItem {
                 key: "example.org".into(),
                 count: 3,
+                label: None,
             },
         ],
         top_clients: vec![CountItem {
             key: "192.168.1.10".into(),
             count: 9,
+            label: None,
         }],
     })
 }

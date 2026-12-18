@@ -77,9 +77,11 @@ cache_capacity = 10000
 #
 # Devices. Passive inventory for the Devices tab: DHCP lease files, kernel
 # neighbor table (Linux), query log, clients and WireGuard peers are merged in
-# memory; no active network scanning or PTR lookups. When empty, existing common
-# paths are auto-detected: /var/lib/misc/dnsmasq.leases,
-# /var/lib/dhcp/dhcpd.leases, /var/lib/kea/kea-leases4.csv.
+# memory; no active network scanning. Private client IPs without a DHCP
+# hostname get background cached PTR lookups through privateReverseServers or
+# the configured upstreams. When empty, existing common lease paths are
+# auto-detected: /var/lib/misc/dnsmasq.leases, /var/lib/dhcp/dhcpd.leases,
+# /var/lib/kea/kea-leases4.csv.
 # dhcp_lease_files = ["/var/lib/misc/dnsmasq.leases"]
 
 # Guardian Mode (Phase 4). Give lists a category (default "ads") and an action:

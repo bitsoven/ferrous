@@ -169,7 +169,12 @@
           <ul class="top-list">
             {#each stats.topClients as item, i (item.key + i)}
               <li>
-                <span class="top-key">{item.key || '—'}</span>
+                <span class="top-key" title={item.label ? item.key : undefined}>
+                  {item.label || item.key || '—'}
+                  {#if item.label && item.key}
+                    <span class="top-ip mono">{item.key}</span>
+                  {/if}
+                </span>
                 <span class="top-count">{fmtInt(item.count)}</span>
                 <span class="top-meter" aria-hidden="true">
                   <span style={`width: ${(item.count / maxTop(stats.topClients)) * 100}%`}></span>

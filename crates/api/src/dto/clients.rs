@@ -61,6 +61,8 @@ pub struct QueryLogPage {
 pub struct QueryEntry {
     pub ts: i64,
     pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_name: Option<String>,
     pub name: String,
     pub qtype: u16,
     pub rcode: u16,
@@ -98,6 +100,8 @@ pub struct DayStat {
 pub struct CountItem {
     pub key: String,
     pub count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

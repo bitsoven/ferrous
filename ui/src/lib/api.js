@@ -176,6 +176,7 @@ function normalizeLog(data) {
     entries: entries.map((e) => ({
       ts: e.ts,
       client: e.client ?? '',
+      clientName: optStr(e.clientName ?? e.client_name),
       name: e.name ?? '',
       qtype: e.qtype ?? e.type ?? '',
       rcode: e.rcode ?? '',
@@ -254,9 +255,13 @@ function normalizeTop(data) {
   if (!Array.isArray(data)) return [];
   return data.map((item) => {
     if (item && typeof item === 'object') {
-      return { key: String(item.key ?? item.name ?? item.ip ?? ''), count: num(item.count) };
+      return {
+        key: String(item.key ?? item.name ?? item.ip ?? ''),
+        count: num(item.count),
+        label: optStr(item.label),
+      };
     }
-    return { key: String(item ?? ''), count: 0 };
+    return { key: String(item ?? ''), count: 0, label: null };
   });
 }
 

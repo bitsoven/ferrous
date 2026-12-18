@@ -24,6 +24,7 @@ use crate::wg_bridge::SharedForwarder;
 
 mod forward;
 mod handler;
+mod ptr;
 pub(crate) mod query;
 
 /// Runs until `shutdown` resolves. Shutdown is passed in rather than read from
@@ -101,6 +102,7 @@ where
             dns: shared_dns,
             querylog_retention,
             encryption: Arc::clone(&encryption),
+            hostname_resolver: forwarder.clone(),
         },
     )?;
     let mut server = Server::new(SharedForwarder(Arc::clone(&forwarder)));

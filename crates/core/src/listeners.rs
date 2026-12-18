@@ -162,6 +162,7 @@ pub(crate) struct ApiDeps {
     pub dns: SharedDns,
     pub querylog_retention: Arc<AtomicU32>,
     pub encryption: Arc<crate::encryption::EncryptionManager>,
+    pub hostname_resolver: Arc<dyn crate::devices::HostnameResolver>,
 }
 
 /// Starts the REST API and UI server when `api_listen` is configured.
@@ -176,6 +177,7 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
         dns,
         querylog_retention,
         encryption,
+        hostname_resolver,
     } = deps;
     let Some(addr) = config.api_listen else {
         return Ok(None);
@@ -201,10 +203,11 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
         );
     }
 
-    let devices = crate::devices::Devices::new(
+    let devices = crate::devices::Devices::with_resolver(
         Arc::clone(&store),
         config.dhcp_lease_files.clone(),
         config.query_log.clone(),
+        Some(hostname_resolver),
     );
     let devices_task = devices.start_collector();
     let backend: Arc<dyn ferrous_api::Backend> = Arc::new(crate::backend::ApiBackend::new(

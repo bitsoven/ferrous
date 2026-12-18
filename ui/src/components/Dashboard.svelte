@@ -281,7 +281,12 @@
             <ul class="top-list">
               {#each stats.topClients.slice(0, 5) as item, i (item.key + i)}
                 <li>
-                  <span class="top-key">{item.key || '—'}</span>
+                  <span class="top-key" title={item.label ? item.key : undefined}>
+                    {item.label || item.key || '—'}
+                    {#if item.label && item.key}
+                      <span class="top-ip mono">{item.key}</span>
+                    {/if}
+                  </span>
                   <span class="top-count">{fmtInt(item.count)}</span>
                   <span class="top-meter" aria-hidden="true">
                     <span style={`width: ${(item.count / maxTop(stats.topClients)) * 100}%`}></span>
@@ -321,7 +326,14 @@
             {#each recent.entries as e, i (i)}
               <tr>
                 <td class="nowrap small">{fmtTime(e.ts)}</td>
-                <td class="nowrap mono">{e.client || '—'}</td>
+                <td>
+                  {#if e.clientName}
+                    <div class="client-label break">{e.clientName}</div>
+                    <div class="mono small muted client-ip">{e.client || '—'}</div>
+                  {:else}
+                    <span class="mono client-ip">{e.client || '—'}</span>
+                  {/if}
+                </td>
                 <td class="break mono">{e.name || '—'}</td>
                 <td class="nowrap">{e.qtype || '—'}</td>
                 <td class="nowrap">

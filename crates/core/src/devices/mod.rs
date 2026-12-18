@@ -1,11 +1,11 @@
 //! Passive device discovery: merges the kernel neighbor table, DHCP lease
 //! files, configured clients, WireGuard peers and query-log client IPs into an
-//! in-memory inventory. No active scanning and no PTR lookups.
+//! in-memory inventory, plus cached reverse-DNS lookups for private client IPs.
 //!
 //! Snapshots refresh in the background every 60 s and lazily on API reads when
 //! older than 2 s. User overrides (label, device type) live in the state DB.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,32 +33,60 @@ use types::{ClientRecord, DeviceRecord, DnsActivity, Observations, WgPeer};
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const LAZY_REFRESH_AFTER: Duration = Duration::from_secs(2);
 const QUERY_WINDOW_SECS: i64 = 24 * 60 * 60;
+const PTR_NEGATIVE_TTL: Duration = Duration::from_secs(300);
+const PTR_POSITIVE_TTL: Duration = Duration::from_secs(1800);
+const MAX_PTR_LOOKUPS: usize = 32;
+
+#[async_trait::async_trait]
+pub(crate) trait HostnameResolver: Send + Sync {
+    async fn lookup_hostname(&self, ip: IpAddr) -> Option<String>;
+}
+
+#[derive(Debug)]
+struct PtrEntry {
+    name: Option<String>,
+    checked: Instant,
+}
 
 struct State {
     devices: HashMap<String, DeviceRecord>,
     last_refresh: Option<Instant>,
+    ptr: HashMap<IpAddr, PtrEntry>,
 }
 
 pub(crate) struct Devices {
     store: Arc<Store>,
     lease_files: Vec<PathBuf>,
     log: Option<LogReader>,
+    resolver: Option<Arc<dyn HostnameResolver>>,
     state: Mutex<State>,
 }
 
 impl Devices {
+    #[cfg(test)]
     pub(crate) fn new(
         store: Arc<Store>,
         lease_files: Vec<PathBuf>,
         query_log: Option<PathBuf>,
     ) -> Arc<Self> {
+        Self::with_resolver(store, lease_files, query_log, None)
+    }
+
+    pub(crate) fn with_resolver(
+        store: Arc<Store>,
+        lease_files: Vec<PathBuf>,
+        query_log: Option<PathBuf>,
+        resolver: Option<Arc<dyn HostnameResolver>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             store,
             lease_files,
             log: query_log.map(LogReader::new),
+            resolver,
             state: Mutex::new(State {
                 devices: HashMap::new(),
                 last_refresh: None,
+                ptr: HashMap::new(),
             }),
         })
     }
@@ -81,8 +109,106 @@ impl Devices {
                         tracing::warn!(error = %err, "device discovery refresh task failed");
                     }
                 }
+                devices.resolve_hostnames().await;
             }
         })
+    }
+
+    async fn resolve_hostnames(self: &Arc<Self>) {
+        let Some(resolver) = self.resolver.clone() else {
+            return;
+        };
+        let ips = self.ptr_candidates();
+        if ips.is_empty() {
+            return;
+        }
+        let mut tasks = tokio::task::JoinSet::new();
+        for ip in ips {
+            let resolver = Arc::clone(&resolver);
+            tasks.spawn(async move { (ip, resolver.lookup_hostname(ip).await) });
+        }
+        let mut resolved = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            if let Ok((ip, name)) = joined {
+                resolved.push((ip, name.filter(|value| !value.trim().is_empty())));
+            }
+        }
+        if resolved.is_empty() {
+            return;
+        }
+        let mut state = self.lock();
+        for (ip, name) in resolved {
+            state.ptr.insert(
+                ip,
+                PtrEntry {
+                    name: name.clone(),
+                    checked: Instant::now(),
+                },
+            );
+            if let Some(host) = name {
+                for record in state.devices.values_mut() {
+                    if record.ip == Some(ip) && record.hostname.is_none() {
+                        record.hostname = Some(host.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn ptr_candidates(&self) -> Vec<IpAddr> {
+        let state = self.lock();
+        let now = Instant::now();
+        let mut ips = BTreeSet::new();
+        for record in state.devices.values() {
+            let Some(ip) = record.ip else {
+                continue;
+            };
+            if record.hostname.is_some() || !crate::dns_settings::is_private_ip(ip) {
+                continue;
+            }
+            let fresh = state.ptr.get(&ip).is_some_and(|entry| {
+                let ttl = if entry.name.is_some() {
+                    PTR_POSITIVE_TTL
+                } else {
+                    PTR_NEGATIVE_TTL
+                };
+                now.saturating_duration_since(entry.checked) < ttl
+            });
+            if !fresh {
+                ips.insert(ip);
+            }
+        }
+        ips.into_iter().take(MAX_PTR_LOOKUPS).collect()
+    }
+
+    /// Best display name for each discovered client IP, for query-log/stat
+    /// labels. User labels and configured client names beat DNS hostnames.
+    pub(crate) fn names_by_ip(&self) -> Result<HashMap<IpAddr, String>, Error> {
+        let metas = self.store.device_metas()?;
+        let state = self.lock();
+        let mut names = HashMap::new();
+        for record in state.devices.values() {
+            let Some(ip) = record.ip else {
+                continue;
+            };
+            let label = metas
+                .get(&record.key)
+                .and_then(|meta| meta.label.as_deref());
+            let name = [
+                label,
+                record.client_name.as_deref(),
+                record.wireguard_peer_name.as_deref(),
+                record.hostname.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|name| !name.is_empty());
+            if let Some(name) = name {
+                names.entry(ip).or_insert_with(|| name.to_string());
+            }
+        }
+        Ok(names)
     }
 
     /// Refreshes the snapshot when it is missing or older than 2 s.

@@ -15,6 +15,7 @@ use crate::endpoint::Upstream;
 use crate::error::{Error, Result};
 use crate::state::Store;
 use net::IpNet;
+pub(crate) use net::is_private_ip;
 
 mod net;
 pub(crate) mod runtime;

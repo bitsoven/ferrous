@@ -55,6 +55,47 @@ async fn start(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ptr_resolves_hostname_for_private_clients() {
+    let db = temp_path("ptr-state", "db");
+    let leases = temp_path("ptr-leases", "txt");
+    std::fs::write(&leases, "0 * 127.0.0.1 * *\n").expect("write leases");
+    let api_addr = common::free_tcp_port();
+    let http = reqwest::Client::new();
+    let base = format!("http://{api_addr}");
+    let shutdown = start(&db, &leases, api_addr).await;
+    wait_for_api(&http, &base).await;
+
+    let mut found = None;
+    for _ in 0..80 {
+        let devices = json_of(
+            http.get(format!("{base}/api/devices"))
+                .send()
+                .await
+                .expect("list"),
+        )
+        .await;
+        found = devices.as_array().and_then(|list| {
+            list.iter()
+                .find(|device| device["key"] == "ip:127.0.0.1")
+                .and_then(|device| device["hostname"].as_str().map(str::to_string))
+        });
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(found.as_deref(), Some("phone.lan"));
+
+    drop(shutdown);
+    let _ = std::fs::remove_file(&leases);
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_os_string();
+        name.push(suffix);
+        let _ = std::fs::remove_file(name);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn devices_api_lists_patches_and_persists_overrides() {
     let db = temp_path("state", "db");
     let leases = temp_path("leases", "txt");

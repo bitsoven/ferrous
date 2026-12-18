@@ -38,6 +38,59 @@ fn empty_observations() -> Observations {
     Observations::default()
 }
 
+struct FakeResolver {
+    calls: Mutex<Vec<IpAddr>>,
+    answer: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl HostnameResolver for FakeResolver {
+    async fn lookup_hostname(&self, ip: IpAddr) -> Option<String> {
+        self.calls.lock().expect("calls").push(ip);
+        self.answer.clone()
+    }
+}
+
+#[tokio::test]
+async fn resolves_private_hostnames_and_caches_lookups() {
+    let store = Arc::new(Store::open(None).expect("store"));
+    let lease_path = temp_path("ptr-leases");
+    std::fs::write(&lease_path, "0 * 192.168.1.20 * *\n").expect("write lease");
+    let resolver = Arc::new(FakeResolver {
+        calls: Mutex::new(Vec::new()),
+        answer: Some("kids-iphone.lan".into()),
+    });
+    let devices = Devices::with_resolver(
+        Arc::clone(&store),
+        vec![lease_path.clone()],
+        None,
+        Some(resolver.clone()),
+    );
+    devices.refresh().expect("refresh");
+    devices.resolve_hostnames().await;
+    let views = devices.list().await.expect("list");
+    let device = find(&views, "ip:192.168.1.20");
+    assert_eq!(device.hostname.as_deref(), Some("kids-iphone.lan"));
+    assert_eq!(
+        resolver.calls.lock().expect("calls").as_slice(),
+        [ip("192.168.1.20")]
+    );
+
+    devices.resolve_hostnames().await;
+    assert_eq!(
+        resolver.calls.lock().expect("calls").len(),
+        1,
+        "fresh PTR cache entries must not be re-queried"
+    );
+
+    let names = devices.names_by_ip().expect("names");
+    assert_eq!(
+        names.get(&ip("192.168.1.20")).map(String::as_str),
+        Some("kids-iphone.lan")
+    );
+    let _ = std::fs::remove_file(&lease_path);
+}
+
 #[test]
 fn normalizes_macs_and_keys() {
     assert_eq!(

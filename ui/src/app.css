@@ -1865,6 +1865,23 @@ th.num {
   color: var(--text-2);
 }
 
+.top-ip {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.client-label {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.client-ip {
+  white-space: nowrap;
+}
+
 .top-count {
   font-variant-numeric: tabular-nums;
   color: var(--muted);

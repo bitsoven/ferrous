@@ -85,9 +85,14 @@ pub(super) fn day_stat(stat: &crate::logquery::DayStat) -> DayStat {
 }
 
 pub(super) fn count_item(item: &CountStat) -> CountItem {
+    count_item_with_label(item, None)
+}
+
+pub(super) fn count_item_with_label(item: &CountStat, label: Option<String>) -> CountItem {
     CountItem {
         key: item.key.clone(),
         count: item.count,
+        label,
     }
 }
 

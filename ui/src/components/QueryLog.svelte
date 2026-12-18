@@ -298,8 +298,22 @@
               {@const domain = ruleDomain(e)}
               <tr>
                 <td class="nowrap small hide-sm">{fmtTime(e.ts)}</td>
-                <td class="nowrap mono hide-sm">{e.client || '—'}</td>
-                <td class="break mono ql-name">{e.name || '—'}</td>
+                <td class="hide-sm ql-client">
+                  {#if e.clientName}
+                    <div class="client-label break">{e.clientName}</div>
+                    <div class="client-ip mono small muted">{e.client || '—'}</div>
+                  {:else}
+                    <div class="client-ip mono">{e.client || '—'}</div>
+                  {/if}
+                </td>
+                <td class="break mono ql-name">
+                  {e.name || '—'}
+                  {#if e.clientName || e.client}
+                    <div class="ql-mobile-client">
+                      {e.clientName ? `${e.clientName} (${e.client})` : e.client}
+                    </div>
+                  {/if}
+                </td>
                 <td class="nowrap hide-sm">{e.qtype || '—'}</td>
                 <td class="nowrap small hide-sm">{fmtRcode(e.rcode)}</td>
                 <td class="hide-sm">
@@ -405,7 +419,12 @@
           </div>
           <div>
             <dt>Client</dt>
-            <dd class="mono break">{ruleDialog.entry?.client || '—'}</dd>
+            <dd class="break">
+              {#if ruleDialog.entry?.clientName}
+                <div>{ruleDialog.entry.clientName}</div>
+              {/if}
+              <div class="mono">{ruleDialog.entry?.client || '—'}</div>
+            </dd>
           </div>
           <div>
             <dt>Result</dt>
@@ -470,9 +489,36 @@
     min-width: 7.5rem;
   }
 
+  .ql-client {
+    min-width: 8.5rem;
+  }
+
+  .ql-mobile-client {
+    display: none;
+    margin-top: 0.15rem;
+    font-family: var(--sans);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .client-label {
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .client-ip {
+    white-space: nowrap;
+  }
+
   @media (max-width: 640px) {
     .ql-name {
       min-width: 0;
+    }
+
+    .ql-mobile-client {
+      display: block;
     }
   }
 
