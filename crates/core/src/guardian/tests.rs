@@ -371,6 +371,27 @@ fn alert_payloads_only_for_configured_categories_with_a_webhook() {
         );
     }
 
+    // Allowed hits in a tracked alert category alert with allowed=true.
+    let allowed_guard = Guardian::new(
+        Arc::clone(&store),
+        None,
+        reqwest::Client::new(),
+        Some("http://127.0.0.1:9/hook".to_string()),
+        vec!["security".to_string()],
+    )
+    .expect("guardian");
+    for i in 0..2 {
+        assert_eq!(
+            allowed_guard.record_allowed_activity(ip(), &format!("t{i}.example"), Some("security")),
+            None
+        );
+    }
+    let allowed_payload = allowed_guard
+        .record_allowed_activity(ip(), "t2.example", Some("security"))
+        .expect("allowed alert");
+    assert!(allowed_payload.allowed);
+    assert_eq!(allowed_payload.attempts, 3);
+
     let _ = std::fs::remove_file(&path);
 }
 
@@ -382,6 +403,7 @@ fn webhook_payload_serializes_with_camel_free_snake_fields() {
         domain: "x.example".into(),
         attempts: 3,
         ts_unix: 42,
+        allowed: false,
     };
     let value = serde_json::to_value(AttemptEvent {
         event: "blocked_attempt",
@@ -389,9 +411,11 @@ fn webhook_payload_serializes_with_camel_free_snake_fields() {
         category: payload.category.clone(),
         domain: payload.domain.clone(),
         attempts: payload.attempts,
+        allowed: payload.allowed,
         ts_unix: payload.ts_unix,
     })
     .expect("json");
     assert_eq!(value["event"], "blocked_attempt");
     assert_eq!(value["attempts"], 3);
+    assert_eq!(value["allowed"], false);
 }

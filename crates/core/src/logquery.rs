@@ -310,7 +310,10 @@ fn now() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
+mod risk;
 mod stats;
+
+pub use risk::{DeviceRisk, RiskCategoryRow, RiskDayRow, RiskDomainRow, RiskQueryRow};
 
 #[cfg(test)]
 mod tests;

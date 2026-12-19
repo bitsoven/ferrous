@@ -475,6 +475,53 @@ async fn repeated_high_risk_attempts_notify_the_webhook() {
     assert_eq!(event["client"], "127.0.0.1");
     assert_eq!(event["attempts"], 3);
     assert_eq!(event["domain"], "adult.example");
+    assert_eq!(event["allowed"], false);
+
+    let _ = std::fs::remove_file(&db);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeated_allowed_risky_queries_notify_the_webhook() {
+    let (hook_addr, hook_body) = webhook_receiver().await;
+    let db = temp_path("tracked-alert-state", "db");
+    let api_addr = common::free_tcp_port();
+    let security_list = write_list("security-track", "risky.example\n");
+
+    let (upstream, _hits) = common::spawn_counting_sink_upstream();
+    let (listen, _shutdown) = common::start_server(upstream, |config| {
+        config.state_db = Some(db.clone());
+        config.api_listen = Some(api_addr);
+        config.alert_webhook = Some(format!("http://{hook_addr}/hook"));
+        config.alert_categories = vec!["security".to_string()];
+        config.lists = vec![ListSource {
+            url: security_list,
+            interval_hours: 24,
+            format: "plain".to_string(),
+            category: "security".to_string(),
+            action: "track".to_string(),
+        }];
+    })
+    .await;
+
+    let http = reqwest::Client::new();
+    let base = format!("http://{api_addr}");
+    wait_for_api(&http, &base).await;
+    let dns = UdpSocket::bind("127.0.0.1:0").await.expect("dns client");
+    for id in 1..=3 {
+        // Track lists log the category but still forward the answer.
+        assert_forwarded(&dns, listen, id, "risky.example.").await;
+    }
+
+    let body = tokio::time::timeout(Duration::from_secs(5), hook_body)
+        .await
+        .expect("allowed-risk webhook must fire")
+        .expect("webhook body");
+    let event: Value = serde_json::from_str(&body).expect("webhook json");
+    assert_eq!(event["event"], "risky_activity");
+    assert_eq!(event["allowed"], true);
+    assert_eq!(event["category"], "security");
+    assert_eq!(event["attempts"], 3);
+    assert_eq!(event["domain"], "risky.example");
 
     let _ = std::fs::remove_file(&db);
 }

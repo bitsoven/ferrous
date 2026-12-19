@@ -337,7 +337,10 @@ fn rejects_ui_dir_without_api() {
 fn guardian_defaults_and_webhook_validation() {
     let config = parse(BASICS).expect("valid config");
     assert_eq!(config.alert_webhook, None);
-    assert_eq!(config.alert_categories, vec!["adult", "proxy"]);
+    assert_eq!(
+        config.alert_categories,
+        vec!["adult", "security", "gambling", "proxy"]
+    );
 
     let ok = parse(&format!(
             "{BASICS}\nalert_webhook = \"https://hooks.example/ferrous\"\nalert_categories = [\"adult\", \"gambling\"]"

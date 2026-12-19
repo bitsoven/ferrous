@@ -147,6 +147,70 @@ function normalizeDevice(d) {
   };
 }
 
+function normalizeRiskDomain(d) {
+  return {
+    domain: String(d.domain ?? ''),
+    category: optStr(d.category),
+    queries: num(d.queries),
+    blocked: num(d.blocked),
+    allowed: num(d.allowed),
+    firstSeenUnix: optNum(d.firstSeenUnix ?? d.first_seen_unix),
+    lastSeenUnix: optNum(d.lastSeenUnix ?? d.last_seen_unix),
+    newInPeriod: Boolean(d.newInPeriod ?? d.new_in_period),
+  };
+}
+
+function normalizeDeviceRisk(d) {
+  const r = asObject(d, 'risk');
+  const spike = r.spike && typeof r.spike === 'object' ? r.spike : null;
+  return {
+    days: num(r.days, 7),
+    totalQueries: num(r.totalQueries ?? r.total_queries),
+    blockedQueries: num(r.blockedQueries ?? r.blocked_queries),
+    riskyQueries: num(r.riskyQueries ?? r.risky_queries),
+    riskyBlocked: num(r.riskyBlocked ?? r.risky_blocked),
+    categories: (Array.isArray(r.categories) ? r.categories : []).map((c) => ({
+      category: String(c.category ?? ''),
+      queries: num(c.queries),
+      blocked: num(c.blocked),
+      allowed: num(c.allowed),
+      lastSeenUnix: optNum(c.lastSeenUnix ?? c.last_seen_unix),
+      risky: Boolean(c.risky),
+    })),
+    riskyDomains: (Array.isArray(r.riskyDomains ?? r.risky_domains)
+      ? (r.riskyDomains ?? r.risky_domains)
+      : []
+    ).map(normalizeRiskDomain),
+    newDomains: (Array.isArray(r.newDomains ?? r.new_domains)
+      ? (r.newDomains ?? r.new_domains)
+      : []
+    ).map(normalizeRiskDomain),
+    recentRisky: (Array.isArray(r.recentRisky ?? r.recent_risky)
+      ? (r.recentRisky ?? r.recent_risky)
+      : []
+    ).map((q) => ({
+      tsUnix: optNum(q.tsUnix ?? q.ts_unix),
+      domain: String(q.domain ?? ''),
+      category: String(q.category ?? ''),
+      blocked: Boolean(q.blocked),
+      reason: optStr(q.reason),
+    })),
+    daily: (Array.isArray(r.daily) ? r.daily : []).map((day) => ({
+      date: String(day.date ?? ''),
+      total: num(day.total),
+      blocked: num(day.blocked),
+      risky: num(day.risky),
+    })),
+    spike: spike
+      ? {
+          date: String(spike.date ?? ''),
+          total: num(spike.total),
+          baseline: num(spike.baseline),
+        }
+      : null,
+  };
+}
+
 function normalizeSchedule(s) {
   if (!s || typeof s !== 'object') return null;
   return {
@@ -412,6 +476,12 @@ export const api = {
   patchDevice(key, body) {
     return request(`/devices/${idOf(key)}`, { method: 'PATCH', body }).then((d) =>
       d ? normalizeDevice(d) : d,
+    );
+  },
+
+  deviceRisk(key, days = 7) {
+    return request(`/devices/${idOf(key)}/risk?days=${encodeURIComponent(String(days))}`).then(
+      normalizeDeviceRisk,
     );
   },
 

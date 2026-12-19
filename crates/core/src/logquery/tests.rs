@@ -313,3 +313,95 @@ async fn totals_scan_counts_blocked_once() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[tokio::test]
+async fn device_risk_separates_risky_allowed_blocked_new_and_older_domains() {
+    let path = temp_db("device-risk");
+    let log = QueryLog::start(&path, 30).expect("start");
+    let now = now();
+    let risky = |ts: i64, name: &str, blocked: bool, category: &str| {
+        let mut row = entry(ts, name, blocked, "192.0.2.1");
+        row.category = Some(category.to_string());
+        row.reason = blocked.then(|| format!("list:{category}"));
+        log.log(row);
+    };
+    log.log(entry(now - 10, "old-safe.example", false, "192.0.2.1"));
+    risky(now - 2 * 86_400, "adult.example", false, "adult");
+    risky(now - 3_600, "adult.example", true, "adult");
+    risky(now - 300, "newgame.example", false, "gambling");
+    risky(now - 240, "oldrisk.example", false, "security");
+    risky(now - 180, "brandnew.example", false, "security");
+    risky(now - 10 * 86_400, "oldrisk.example", false, "security");
+    let mut ads = entry(now - 120, "ads.example", true, "192.0.2.1");
+    ads.category = Some("ads".into());
+    ads.reason = Some("list:ads".into());
+    log.log(ads);
+    log.log(entry(now - 60, "ads.example", true, "192.0.2.2"));
+    log.shutdown();
+
+    let report = LogReader::new(&path)
+        .device_risk(&["192.0.2.1".to_string()], 7, now)
+        .expect("risk");
+    assert_eq!(report.days, 7);
+    assert_eq!(
+        report.total_queries, 7,
+        "other clients and old rows excluded"
+    );
+    assert_eq!(report.blocked_queries, 2);
+    assert_eq!(report.risky_queries, 5);
+    assert_eq!(report.risky_blocked, 1);
+
+    let adult = report
+        .categories
+        .iter()
+        .find(|category| category.category == "adult")
+        .expect("adult category");
+    assert_eq!((adult.queries, adult.blocked, adult.risky), (2, 1, true));
+    let ads = report
+        .categories
+        .iter()
+        .find(|category| category.category == "ads")
+        .expect("ads category");
+    assert!(!ads.risky, "ads is routine and not a risk category");
+    assert_eq!(
+        report.categories[0].category, "adult",
+        "risky categories first"
+    );
+
+    let risky_names: Vec<&str> = report
+        .risky_domains
+        .iter()
+        .map(|row| row.domain.as_str())
+        .collect();
+    assert!(risky_names.contains(&"adult.example"));
+    assert!(risky_names.contains(&"brandnew.example"));
+    assert!(!risky_names.contains(&"ads.example"));
+    let oldrisk = report
+        .risky_domains
+        .iter()
+        .find(|row| row.domain == "oldrisk.example")
+        .expect("old risk domain");
+    assert!(
+        !oldrisk.new_in_period,
+        "domain was queried before the window"
+    );
+    let brandnew = report
+        .new_domains
+        .iter()
+        .find(|row| row.domain == "brandnew.example")
+        .expect("new risky domain");
+    assert!(brandnew.new_in_period);
+
+    assert_eq!(report.recent_risky.len(), 5);
+    assert_eq!(report.recent_risky[0].domain, "brandnew.example");
+    assert!(report.recent_risky[1].domain == "oldrisk.example");
+    assert_eq!(report.recent_risky[2].domain, "newgame.example");
+    assert!(report.daily.iter().any(|day| day.risky >= 3));
+    assert!(report.spike.is_none(), "low-volume activity is not a spike");
+
+    let empty = LogReader::new(&path)
+        .device_risk(&[], 7, now)
+        .expect("empty risk");
+    assert_eq!(empty.total_queries, 0);
+    let _ = std::fs::remove_file(&path);
+}

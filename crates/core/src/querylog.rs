@@ -47,6 +47,10 @@ const USAGE_INDEX: &str =
 const STATS_INDEX: &str =
     "CREATE INDEX IF NOT EXISTS queries_stats_cover ON queries(ts, blocked, name, client)";
 
+/// Per-device risk reports filter by client and time, then aggregate domains.
+const DEVICE_RISK_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS queries_client_ts ON queries(client, ts)";
+
 #[derive(Debug, thiserror::Error)]
 pub enum QueryLogError {
     #[error("query log I/O: {0}")]
@@ -191,7 +195,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         }
     }
     conn.execute_batch(USAGE_INDEX)?;
-    conn.execute_batch(STATS_INDEX)
+    conn.execute_batch(STATS_INDEX)?;
+    conn.execute_batch(DEVICE_RISK_INDEX)
 }
 
 fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {

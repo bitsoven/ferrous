@@ -165,7 +165,10 @@ pub struct WireguardPeer {
 }
 
 fn default_alert_categories() -> Vec<String> {
-    vec!["adult".to_string(), "proxy".to_string()]
+    ["adult", "security", "gambling", "proxy"]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 fn default_cache_capacity() -> usize {

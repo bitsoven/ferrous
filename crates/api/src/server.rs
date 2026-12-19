@@ -116,6 +116,7 @@ fn api_routes() -> Router<AppState> {
         .route("/api/update", get(handlers::get_update))
         .route("/api/devices", get(handlers::get_devices))
         .route("/api/devices/{key}", patch(handlers::patch_device))
+        .route("/api/devices/{key}/risk", get(handlers::get_device_risk))
         .route(
             "/api/services",
             get(handlers::get_services).put(handlers::put_services),

@@ -166,14 +166,29 @@ impl Forwarder {
             ),
             Outcome::Tracked { category } => {
                 if let Some(reason) = self.guardian.quota_block(client, &category, unix_now()) {
+                    if let Some(alert) =
+                        self.guardian
+                            .record_attempt(client, &meta.name, Some(&category))
+                    {
+                        self.guardian.spawn_alert(alert);
+                    }
                     (
                         send_blocked(request, &self.filter.blocking(), response_handle).await,
                         LogFields::blocked(reason, Some(category)),
                     )
                 } else {
                     let (info, mut fields) = self.forward(request, response_handle, meta).await;
-                    if !fields.blocked && fields.category.is_none() {
-                        fields.category = Some(category);
+                    if !fields.blocked {
+                        if fields.category.is_none() {
+                            fields.category = Some(category.clone());
+                        }
+                        if let Some(alert) = self.guardian.record_allowed_activity(
+                            client,
+                            &meta.name,
+                            Some(&category),
+                        ) {
+                            self.guardian.spawn_alert(alert);
+                        }
                     }
                     (info, fields)
                 }

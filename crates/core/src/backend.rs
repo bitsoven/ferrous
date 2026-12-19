@@ -15,6 +15,7 @@ use views::api;
 mod auth;
 mod backup;
 mod clients;
+mod device_risk;
 mod devices;
 mod dhcp;
 pub(crate) mod dns;
@@ -72,6 +73,14 @@ impl Backend for ApiBackend {
         patch: ferrous_api::DevicePatch,
     ) -> Result<ferrous_api::DeviceView, ApiError> {
         self.patch_device_api(key, patch).await
+    }
+
+    async fn device_risk(
+        &self,
+        key: String,
+        query: ferrous_api::DeviceRiskQuery,
+    ) -> Result<ferrous_api::DeviceRiskView, ApiError> {
+        self.device_risk_api(key, query).await
     }
 
     async fn services(&self) -> Result<Vec<ferrous_api::ServiceView>, ApiError> {

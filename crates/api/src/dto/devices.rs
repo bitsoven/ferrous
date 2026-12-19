@@ -47,3 +47,77 @@ pub struct DevicePatch {
     pub label: Option<String>,
     pub device_type: Option<String>,
 }
+
+/// `GET /api/devices/{key}/risk?days=7`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskQuery {
+    pub days: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskCategoryView {
+    pub category: String,
+    pub queries: u64,
+    pub blocked: u64,
+    pub allowed: u64,
+    pub last_seen_unix: i64,
+    pub risky: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskDomainView {
+    pub domain: String,
+    pub category: Option<String>,
+    pub queries: u64,
+    pub blocked: u64,
+    pub allowed: u64,
+    pub first_seen_unix: i64,
+    pub last_seen_unix: i64,
+    pub new_in_period: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskQueryView {
+    pub ts_unix: i64,
+    pub domain: String,
+    pub category: String,
+    pub blocked: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskDayView {
+    pub date: String,
+    pub total: u64,
+    pub blocked: u64,
+    pub risky: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskSpikeView {
+    pub date: String,
+    pub total: u64,
+    pub baseline: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRiskView {
+    pub days: u32,
+    pub total_queries: u64,
+    pub blocked_queries: u64,
+    pub risky_queries: u64,
+    pub risky_blocked: u64,
+    pub categories: Vec<DeviceRiskCategoryView>,
+    pub risky_domains: Vec<DeviceRiskDomainView>,
+    pub new_domains: Vec<DeviceRiskDomainView>,
+    pub recent_risky: Vec<DeviceRiskQueryView>,
+    pub daily: Vec<DeviceRiskDayView>,
+    pub spike: Option<DeviceRiskSpikeView>,
+}

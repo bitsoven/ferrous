@@ -634,6 +634,61 @@ async function main() {
   }
   await shot(page, '05-querylog');
 
+  // Device risk report
+  section('device risk');
+  await navTo(page, 'Clients & devices');
+  await poll(async () => (await hubTabTexts(page)).includes('Devices'), 5000);
+  await clickHubTab(page, 'Devices');
+  await assertH1(page, 'Devices');
+  const riskBtn = page.getByRole('button', { name: /^View risk for / }).first();
+  let riskBtnReady = await poll(
+    async () => (await riskBtn.count()) > 0 && (await riskBtn.isVisible()),
+    8000,
+  );
+  if (!riskBtnReady) {
+    const refreshDevices = page.getByRole('button', { name: /^Refresh/ }).first();
+    if ((await refreshDevices.count()) > 0) await refreshDevices.click().catch(() => {});
+    riskBtnReady = await poll(
+      async () => (await riskBtn.count()) > 0 && (await riskBtn.isVisible()),
+      10000,
+    );
+  }
+  check('Devices shows a Risk action', riskBtnReady);
+  if (riskBtnReady) {
+    await riskBtn.click();
+    const riskDialog = page.locator('[role="dialog"][aria-labelledby="device-risk-title"]');
+    const riskOpen = await poll(
+      async () => (await riskDialog.count()) > 0 && (await riskDialog.isVisible()),
+      5000,
+    );
+    check('Device risk report opens', riskOpen);
+    if (riskOpen) {
+      const riskLoaded = await poll(
+        async () =>
+          (await riskDialog.locator('.risk-stats').count()) > 0 ||
+          (await riskDialog.locator('.alert-error').count()) > 0,
+        8000,
+      );
+      check('Device risk report loads content', riskLoaded);
+      const rangeBtn = riskDialog.getByRole('button', { name: '30 days', exact: true });
+      check('Device risk report has a 30-day range', (await rangeBtn.count()) === 1);
+      if ((await rangeBtn.count()) === 1) {
+        await rangeBtn.click();
+        const rangeOk = await poll(
+          async () => (await rangeBtn.getAttribute('aria-pressed')) === 'true',
+          5000,
+        );
+        check('Device risk range switches to 30 days', rangeOk);
+      }
+      await riskDialog.getByRole('button', { name: 'Close', exact: true }).click();
+      const riskClosed = await poll(
+        async () => (await riskDialog.count()) === 0 || !(await riskDialog.isVisible()),
+        3000,
+      );
+      check('Device risk report closes', riskClosed);
+    }
+  }
+
   // Mobile overflow
   section('mobile (390x844)');
   await page.setViewportSize({ width: 390, height: 844 });

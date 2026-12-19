@@ -11,9 +11,10 @@ use axum::{
 use crate::{
     ApiError,
     dto::{
-        ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView, ListPatch,
-        ListView, NewClient, NewList, QueryLogPage, QueryLogQuery, QueryLogSettings, ServiceView,
-        ServicesUpdate, StatsQuery, StatsView, StatusView, UpdateView,
+        ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceRiskQuery,
+        DeviceRiskView, DeviceView, ListPatch, ListView, NewClient, NewList, QueryLogPage,
+        QueryLogQuery, QueryLogSettings, ServiceView, ServicesUpdate, StatsQuery, StatsView,
+        StatusView, UpdateView,
     },
     server::AppState,
     validation::{normalize_search, validate_query_log_settings},
@@ -55,6 +56,21 @@ pub(crate) async fn patch_device(
 ) -> Result<Json<DeviceView>, ApiError> {
     let Json(patch) = payload.map_err(invalid)?;
     Ok(Json(state.backend.patch_device(key, patch).await?))
+}
+
+pub(crate) async fn get_device_risk(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    query: Result<Query<DeviceRiskQuery>, QueryRejection>,
+) -> Result<Json<DeviceRiskView>, ApiError> {
+    let Query(query) = query.map_err(invalid)?;
+    let days = query.days.unwrap_or(DEFAULT_DAYS).clamp(MIN_DAYS, MAX_DAYS);
+    Ok(Json(
+        state
+            .backend
+            .device_risk(key, DeviceRiskQuery { days: Some(days) })
+            .await?,
+    ))
 }
 
 pub(crate) async fn get_services(

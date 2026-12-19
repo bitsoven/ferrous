@@ -110,6 +110,15 @@ truncation.
   On non-Linux hosts only the non-neighbor sources contribute. If the netlink socket is unavailable (for example a sandbox
   without `AF_NETLINK`), discovery falls back to `/proc/net/arp` (IPv4 only)
   and logs once; the shipped systemd unit allows `AF_NETLINK`.
+- device risk (`GET /api/devices/{key}/risk?days=7`): domain-level risk report
+  for one device's current IP over 1–365 days: allowed/blocked risky-category
+  counts, risky domains, newly seen domains, recent risky queries, daily
+  activity and a spike detector (>=50 queries and >=2x the period average).
+  Any list category counts as risky except `ads`, `tracking`, `social` and
+  internal reason categories. The **Devices** tab opens it from **Risk**;
+  it is unavailable (400) while client anonymization is enabled, and reports
+  only the device's current IP (DHCP IP changes split history until a stable
+  device key is stored at query time).
 - encryption (`/api/encryption`): DoT/DoH listener settings (listen addresses,
   DoH path, enable/disable) and certificate management via the **Encryption**
   tab. Upload a PEM certificate + key or generate a self-signed ECDSA P-256
@@ -145,7 +154,9 @@ truncation.
 - one-tap pause per client and household-wide, applied before lists and even
   allowlists.
 - repeated attempts in `alert_categories` send a JSON webhook
-  (`blocked_attempt`), with threshold, window and cooldown; time requests also
+  (`blocked_attempt`) and repeated allowed hits in tracked alert categories
+  send `risky_activity` (`allowed: true`), with threshold, window and cooldown;
+  defaults are `adult`, `security`, `gambling` and `proxy`; time requests also
   notify the webhook. Delivery never blocks DNS.
 - `/request.html` lets a device ask for more time without the admin token; the
   Guardian tab approves or denies.
@@ -320,7 +331,8 @@ An expired timer stops blocking automatically without a restart and reports
 `paused: false` with a `null` expiry. Quotas need `query_log` enabled (usage is
 derived from query timestamps). Devices can ask for more time at
 `http://<ferrous>:5301/request.html`; approved minutes raise that day's budget.
-Attempt alerts and time-request notifications are POSTed as JSON to
+Attempt alerts (`blocked_attempt`) and allowed tracked-category alerts
+(`risky_activity`) and time-request notifications are POSTed as JSON to
 `alert_webhook` when configured.
 
 For devices that leave the network, open the **WireGuard** tab: set the listen

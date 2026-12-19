@@ -2,15 +2,15 @@ use async_trait::async_trait;
 
 use crate::{
     ApiError, BackupDocument, BlockingUpdate, BlockingView, CertificateUpload, ClientPatch,
-    ClientServicesUpdate, ClientView, DevicePatch, DeviceView, DhcpLeaseView, DhcpSettingsInput,
-    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionUpdate,
-    EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota,
-    NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest, PresetView, QueryLogPage,
-    QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RestoreSummary, RewritePatch,
-    RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceView,
-    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
-    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
-    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ClientServicesUpdate, ClientView, DevicePatch, DeviceRiskQuery, DeviceRiskView, DeviceView,
+    DhcpLeaseView, DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView,
+    DnsSettingsView, EncryptionUpdate, EncryptionView, GuardianPatch, GuardianView, ListPatch,
+    ListView, NewClient, NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer,
+    PauseRequest, PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
+    RestoreSummary, RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView,
+    SelfSignedRequest, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView,
+    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
+    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 /// Operations the API exposes; implemented by `ferrous-core`.
@@ -27,6 +27,11 @@ pub trait Backend: Send + Sync + 'static {
     async fn check_update(&self) -> Result<UpdateView, ApiError>;
     async fn devices(&self) -> Result<Vec<DeviceView>, ApiError>;
     async fn patch_device(&self, key: String, patch: DevicePatch) -> Result<DeviceView, ApiError>;
+    async fn device_risk(
+        &self,
+        key: String,
+        query: DeviceRiskQuery,
+    ) -> Result<DeviceRiskView, ApiError>;
     async fn services(&self) -> Result<Vec<ServiceView>, ApiError>;
     async fn set_services(&self, update: ServicesUpdate) -> Result<Vec<ServiceView>, ApiError>;
     async fn set_client_services(

@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import Modal from '../lib/Modal.svelte';
   import DeviceIcon from '../lib/DeviceIcon.svelte';
+  import DeviceRisk from './DeviceRisk.svelte';
   import PageHeader from './PageHeader.svelte';
 
   const meta = sectionById('devices');
@@ -32,6 +33,9 @@
   let clientError = $state('');
   let clientSaving = $state(false);
   let clientFirstInput = $state(null);
+
+  // Risk report modal state.
+  let riskDevice = $state(null);
 
   function displayName(d) {
     return (
@@ -393,6 +397,14 @@
                       <button
                         type="button"
                         class="btn btn-sm"
+                        aria-label={`View risk for ${name}`}
+                        onclick={() => (riskDevice = d)}
+                      >
+                        <Icon name="activity" size={13} />Risk
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
                         aria-label={`Edit device ${name}`}
                         onclick={() => openEdit(d)}
                       >
@@ -502,6 +514,10 @@
         </div>
     </form>
   </Modal>
+{/if}
+
+{#if riskDevice}
+  <DeviceRisk device={riskDevice} {displayName} onclose={() => (riskDevice = null)} />
 {/if}
 
 {#if clientDevice}

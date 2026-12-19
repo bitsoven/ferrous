@@ -138,6 +138,7 @@ pub struct AlertPayload {
     pub domain: String,
     pub attempts: usize,
     pub ts_unix: i64,
+    pub allowed: bool,
 }
 
 #[derive(Serialize)]
@@ -147,6 +148,7 @@ struct AttemptEvent {
     category: String,
     domain: String,
     attempts: usize,
+    allowed: bool,
     ts_unix: i64,
 }
 
@@ -284,6 +286,27 @@ impl Guardian {
         domain: &str,
         category: Option<&str>,
     ) -> Option<AlertPayload> {
+        self.record_category(ip, domain, category, false)
+    }
+
+    /// Counts an allowed hit in an alert category (e.g. a `track` list) so
+    /// risky browsing is reported even when nothing was blocked.
+    pub(crate) fn record_allowed_activity(
+        &self,
+        ip: IpAddr,
+        domain: &str,
+        category: Option<&str>,
+    ) -> Option<AlertPayload> {
+        self.record_category(ip, domain, category, true)
+    }
+
+    fn record_category(
+        &self,
+        ip: IpAddr,
+        domain: &str,
+        category: Option<&str>,
+        allowed: bool,
+    ) -> Option<AlertPayload> {
         let category = category?;
         self.webhook.as_ref()?;
         let alert_categories = self
@@ -305,6 +328,7 @@ impl Guardian {
             domain: domain.to_string(),
             attempts,
             ts_unix: now,
+            allowed,
         })
     }
 
@@ -313,12 +337,18 @@ impl Guardian {
         let Some(url) = self.webhook.clone() else {
             return;
         };
+        let event = if payload.allowed {
+            "risky_activity"
+        } else {
+            "blocked_attempt"
+        };
         let body = AttemptEvent {
-            event: "blocked_attempt",
+            event,
             client: payload.client,
             category: payload.category,
             domain: payload.domain,
             attempts: payload.attempts,
+            allowed: payload.allowed,
             ts_unix: payload.ts_unix,
         };
         self.spawn_post(url, body);

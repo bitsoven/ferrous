@@ -21,15 +21,17 @@ use state::{alloc_id, validate_ip};
 
 use crate::{
     ApiError, Backend, BackupDocument, BlockingUpdate, BlockingView, CertificateUpload,
-    ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceView, DhcpLeaseView,
-    DhcpSettingsInput, DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView,
-    EncryptionUpdate, EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient,
-    NewList, NewQuota, NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest,
-    PresetView, QueryLogPage, QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView,
-    RestoreSummary, RewritePatch, RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView,
-    SelfSignedRequest, ServiceView, ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView,
-    TimeRequestQuery, TimeRequestView, UpdateView, UserView, WireguardPeerCreated,
-    WireguardPeerPatch, WireguardPeerView, WireguardSettingsUpdate, WireguardView,
+    ClientPatch, ClientServicesUpdate, ClientView, DevicePatch, DeviceRiskCategoryView,
+    DeviceRiskDayView, DeviceRiskDomainView, DeviceRiskQuery, DeviceRiskQueryView,
+    DeviceRiskSpikeView, DeviceRiskView, DeviceView, DhcpLeaseView, DhcpSettingsInput,
+    DhcpStaticLeaseInput, DhcpStaticLeaseView, DhcpView, DnsSettingsView, EncryptionUpdate,
+    EncryptionView, GuardianPatch, GuardianView, ListPatch, ListView, NewClient, NewList, NewQuota,
+    NewRewrite, NewRule, NewTimeRequest, NewWireguardPeer, PauseRequest, PresetView, QueryLogPage,
+    QueryLogQuery, QueryLogSettings, QuotaPatch, QuotaView, RestoreSummary, RewritePatch,
+    RewriteView, RulePatch, RuleView, SafetyUpdate, SafetyView, SelfSignedRequest, ServiceView,
+    ServicesUpdate, SessionView, StatsQuery, StatsView, StatusView, TimeRequestQuery,
+    TimeRequestView, UpdateView, UserView, WireguardPeerCreated, WireguardPeerPatch,
+    WireguardPeerView, WireguardSettingsUpdate, WireguardView,
 };
 
 #[async_trait]
@@ -75,6 +77,30 @@ impl Backend for FakeBackend {
     }
     async fn patch_device(&self, key: String, patch: DevicePatch) -> Result<DeviceView, ApiError> {
         devices::patch(self, key, patch)
+    }
+    async fn device_risk(
+        &self,
+        key: String,
+        query: DeviceRiskQuery,
+    ) -> Result<DeviceRiskView, ApiError> {
+        let exists = devices::get(self)?.iter().any(|device| device.key == key);
+        if !exists {
+            return Err(ApiError::NotFound);
+        }
+        let days = query.days.unwrap_or(7).clamp(1, 365);
+        Ok(DeviceRiskView {
+            days,
+            total_queries: 0,
+            blocked_queries: 0,
+            risky_queries: 0,
+            risky_blocked: 0,
+            categories: Vec::<DeviceRiskCategoryView>::new(),
+            risky_domains: Vec::<DeviceRiskDomainView>::new(),
+            new_domains: Vec::<DeviceRiskDomainView>::new(),
+            recent_risky: Vec::<DeviceRiskQueryView>::new(),
+            daily: Vec::<DeviceRiskDayView>::new(),
+            spike: Option::<DeviceRiskSpikeView>::None,
+        })
     }
     async fn services(&self) -> Result<Vec<ServiceView>, ApiError> {
         services::list(self)

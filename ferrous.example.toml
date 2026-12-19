@@ -91,10 +91,10 @@ cache_capacity = 10000
 # Blocked services (embedded catalog, schedules and per-client overrides) are
 # managed through the API/UI and stored in state_db; no config keys are needed.
 #
-# Webhook for repeated blocked attempts in alert_categories and for time-request
-# notifications (parents' push endpoint).
+# Webhook for repeated blocked attempts and repeated allowed hits in
+# alert_categories (time-request notifications also use it).
 # alert_webhook = "https://hooks.example/ferrous"
-# alert_categories = ["adult", "proxy"]
+# alert_categories = ["adult", "security", "gambling", "proxy"]
 
 # WireGuard (Phase 5) is configured entirely in the WireGuard tab: listen
 # address, virtual DNS IP, server key generation and enable/disable. Nothing
