@@ -29,6 +29,7 @@ mod presets;
 mod querylog;
 mod querylog_settings;
 mod reply;
+mod risk_category;
 mod rules;
 mod safety;
 mod server;

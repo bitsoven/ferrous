@@ -346,5 +346,12 @@ fn rollup_migration_backfills_existing_raw_rows_once() {
     assert_eq!(stats.top_queried[0].count, 2);
     assert_eq!(stats.top_blocked[0].key, "blocked.example");
     assert_eq!(stats.top_clients[0].count, 3);
+
+    let risk = crate::logquery::LogReader::new(&path)
+        .device_risk(&["192.0.2.9".to_string()], 7, now)
+        .expect("risk");
+    assert_eq!(risk.total_queries, 3);
+    assert_eq!(risk.blocked_queries, 2);
+    assert_eq!(risk.new_domains.len(), 2);
     clean(&path);
 }

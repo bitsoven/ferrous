@@ -8,30 +8,13 @@
 use rusqlite::Connection;
 
 use crate::error::Result;
+pub(crate) use crate::risk_category::is_risk_category;
 
 mod sql;
-use sql::{categories_on, daily_on, domains_on, recent_risky_on};
+use sql::{categories_on, daily_on, domains_on, recent_risky_on, start_epoch, window_dates};
 
-const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_RISK_DAYS: u32 = 365;
 const SPIKE_MIN_QUERIES: u64 = 50;
-
-/// List categories that are routine or internal and not treated as risk.
-pub const NON_RISK_CATEGORIES: &[&str] = &[
-    "ads",
-    "tracking",
-    "social",
-    "service",
-    "custom",
-    "access",
-    "malformed",
-    "rebinding",
-];
-
-/// True when a matched list/reason category should be shown as a risk signal.
-pub fn is_risk_category(category: &str) -> bool {
-    !NON_RISK_CATEGORIES.contains(&category)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskCategoryRow {
@@ -108,23 +91,24 @@ impl super::LogReader {
         if clients.is_empty() {
             return Ok(DeviceRisk::empty(days));
         }
-        let since = now.saturating_sub(i64::from(days) * SECONDS_PER_DAY);
-        self.with_connection(|conn| risk_on(conn, clients, days, since, now))
+        self.with_connection(|conn| risk_on(conn, clients, days, now))
     }
 }
 
-fn risk_on(
-    conn: &Connection,
-    clients: &[String],
-    days: u32,
-    since: i64,
-    now: i64,
-) -> Result<DeviceRisk> {
-    let (categories, total_queries, blocked_queries, risky_queries, risky_blocked) =
-        categories_on(conn, clients, since, now)?;
-    let (risky_domains, new_domains) = domains_on(conn, clients, since, now)?;
-    let recent_risky = recent_risky_on(conn, clients, since, now)?;
-    let daily = daily_on(conn, clients, since, now)?;
+fn risk_on(conn: &Connection, clients: &[String], days: u32, now: i64) -> Result<DeviceRisk> {
+    let (start, end) = window_dates(conn, days, now)?;
+    let daily = daily_on(conn, clients, &start, &end)?;
+    let (categories, risky_queries, risky_blocked) = categories_on(conn, clients, &start, &end)?;
+    let total_queries: u64 = daily.iter().map(|day| day.total).sum();
+    let blocked_queries: u64 = daily.iter().map(|day| day.blocked).sum();
+    let (risky_domains, new_domains) = domains_on(conn, clients, &start, &end)?;
+    let risky_categories: Vec<String> = categories
+        .iter()
+        .filter(|category| category.risky)
+        .map(|category| category.category.clone())
+        .collect();
+    let since = start_epoch(conn, &start)?;
+    let recent_risky = recent_risky_on(conn, clients, &risky_categories, since, now)?;
     let spike = compute_spike(days, &daily);
     Ok(DeviceRisk {
         days,
@@ -163,6 +147,7 @@ fn compute_spike(days: u32, daily: &[RiskDayRow]) -> Option<RiskSpikeRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::risk_category::NON_RISK_CATEGORIES;
 
     #[test]
     fn risk_categories_exclude_routine_and_internal_categories() {

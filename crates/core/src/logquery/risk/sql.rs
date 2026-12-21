@@ -1,18 +1,20 @@
-//! SQL queries behind the per-device risk report.
+//! Rollup-backed SQL queries for per-device risk reports.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
-use super::{
-    NON_RISK_CATEGORIES, RiskCategoryRow, RiskDayRow, RiskDomainRow, RiskQueryRow, is_risk_category,
-};
+use super::{RiskCategoryRow, RiskDayRow, RiskDomainRow, RiskQueryRow, is_risk_category};
 use crate::error::Result;
 
 const TOP_RISK_DOMAINS: usize = 15;
 const TOP_NEW_DOMAINS: usize = 15;
 const RECENT_RISKY_LIMIT: usize = 20;
+
+fn db<T>(result: rusqlite::Result<T>) -> Result<T> {
+    result.map_err(super::super::map_err)
+}
 
 #[derive(Debug)]
 struct DomainAccum {
@@ -35,65 +37,94 @@ fn clients_clause(clients: &[String]) -> (String, Vec<Value>) {
     (format!("client IN ({})", placeholders(clients.len())), args)
 }
 
-fn non_risk_clause(column: &str) -> String {
-    format!(
-        "{column} IS NOT NULL AND {column} != '' AND {column} NOT IN ({})",
-        placeholders(NON_RISK_CATEGORIES.len())
-    )
+/// Local calendar-day window: last `days` days ending on `now`'s local date.
+pub(super) fn window_dates(conn: &Connection, days: u32, now: i64) -> Result<(String, String)> {
+    let end: String = db(conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime')",
+        [now],
+        |row| row.get(0),
+    ))?;
+    let start: String = db(conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime', ?2)",
+        rusqlite::params![now, format!("-{} days", days.saturating_sub(1))],
+        |row| row.get(0),
+    ))?;
+    Ok((start, end))
 }
 
-fn push_non_risk(args: &mut Vec<Value>) {
-    args.extend(
-        NON_RISK_CATEGORIES
-            .iter()
-            .map(|category| Value::Text((*category).to_string())),
+pub(super) fn start_epoch(conn: &Connection, start_date: &str) -> Result<i64> {
+    db(conn.query_row(
+        "SELECT CAST(strftime('%s', ?1 || ' 00:00:00', 'utc') AS INTEGER)",
+        [start_date],
+        |row| row.get(0),
+    ))
+}
+
+pub(super) fn daily_on(
+    conn: &Connection,
+    clients: &[String],
+    start: &str,
+    end: &str,
+) -> Result<Vec<RiskDayRow>> {
+    let (clause, mut args) = clients_clause(clients);
+    args.push(Value::Text(start.to_string()));
+    args.push(Value::Text(end.to_string()));
+    let sql = format!(
+        "SELECT day, SUM(total), COALESCE(SUM(blocked), 0), COALESCE(SUM(risky), 0) \
+         FROM device_daily WHERE {clause} AND day >= ? AND day <= ? \
+         GROUP BY day ORDER BY day"
     );
+    let mut statement = db(conn.prepare(&sql))?;
+    let rows = db(statement.query_map(params_from_iter(args.iter()), |row| {
+        Ok(RiskDayRow {
+            date: row.get(0)?,
+            total: row.get::<_, i64>(1)?.max(0) as u64,
+            blocked: row.get::<_, i64>(2)?.max(0) as u64,
+            risky: row.get::<_, i64>(3)?.max(0) as u64,
+        })
+    }))?;
+    let mut daily = db(rows.collect::<rusqlite::Result<Vec<_>>>())?;
+    daily.sort_by(|a, b| a.date.cmp(&b.date));
+    Ok(daily)
 }
 
 pub(super) fn categories_on(
     conn: &Connection,
     clients: &[String],
-    since: i64,
-    now: i64,
-) -> Result<(Vec<RiskCategoryRow>, u64, u64, u64, u64)> {
+    start: &str,
+    end: &str,
+) -> Result<(Vec<RiskCategoryRow>, u64, u64)> {
     let (clause, mut args) = clients_clause(clients);
-    args.push(Value::Integer(since));
-    args.push(Value::Integer(now));
+    args.push(Value::Text(start.to_string()));
+    args.push(Value::Text(end.to_string()));
     let sql = format!(
-        "SELECT COALESCE(category, ''), COUNT(*), COALESCE(SUM(blocked), 0), COALESCE(MAX(ts), 0) \
-         FROM queries WHERE {clause} AND ts >= ? AND ts <= ? \
-         GROUP BY COALESCE(category, '')"
+        "SELECT category, SUM(total), COALESCE(SUM(blocked), 0), COALESCE(MAX(last_ts), 0) \
+         FROM device_categories WHERE {clause} AND day >= ? AND day <= ? \
+         GROUP BY category"
     );
-    let mut statement = conn.prepare(&sql).map_err(super::super::map_err)?;
-    let mut rows = statement
-        .query_map(params_from_iter(args.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?.max(0) as u64,
-                row.get::<_, i64>(2)?.max(0) as u64,
-                row.get::<_, i64>(3)?,
-            ))
-        })
-        .map_err(super::super::map_err)?;
+    let mut statement = db(conn.prepare(&sql))?;
+    let rows = db(statement.query_map(params_from_iter(args.iter()), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?.max(0) as u64,
+            row.get::<_, i64>(2)?.max(0) as u64,
+            row.get::<_, i64>(3)?,
+        ))
+    }))?;
 
     let mut categories = Vec::new();
-    let (mut total, mut blocked, mut risky, mut risky_blocked) = (0, 0, 0, 0);
-    for row in rows.by_ref() {
-        let (category, queries, blocked_count, last_seen) = row.map_err(super::super::map_err)?;
-        total += queries;
-        blocked += blocked_count;
-        if category.is_empty() {
-            continue;
-        }
+    let (mut risky, mut risky_blocked) = (0, 0);
+    for row in rows {
+        let (category, queries, blocked, last_seen) = db(row)?;
         let is_risky = is_risk_category(&category);
         if is_risky {
             risky += queries;
-            risky_blocked += blocked_count;
+            risky_blocked += blocked;
         }
         categories.push(RiskCategoryRow {
             category,
             queries,
-            blocked: blocked_count,
+            blocked,
             last_seen_unix: last_seen,
             risky: is_risky,
         });
@@ -104,17 +135,17 @@ pub(super) fn categories_on(
             .then_with(|| b.queries.cmp(&a.queries))
             .then_with(|| a.category.cmp(&b.category))
     });
-    Ok((categories, total, blocked, risky, risky_blocked))
+    Ok((categories, risky, risky_blocked))
 }
 
 pub(super) fn domains_on(
     conn: &Connection,
     clients: &[String],
-    since: i64,
-    now: i64,
+    start: &str,
+    end: &str,
 ) -> Result<(Vec<RiskDomainRow>, Vec<RiskDomainRow>)> {
-    let mut domains = domain_rows_on(conn, clients, since, now)?;
-    let older = seen_before_on(conn, clients, since)?;
+    let mut domains = domain_rows_on(conn, clients, start, end)?;
+    let older = seen_before_on(conn, clients, start)?;
     for row in &mut domains {
         row.new_in_period = !older.contains(&row.domain);
     }
@@ -144,35 +175,34 @@ fn sort_domains(rows: &mut [RiskDomainRow]) {
 fn domain_rows_on(
     conn: &Connection,
     clients: &[String],
-    since: i64,
-    now: i64,
+    start: &str,
+    end: &str,
 ) -> Result<Vec<RiskDomainRow>> {
     let (clause, mut args) = clients_clause(clients);
-    args.push(Value::Integer(since));
-    args.push(Value::Integer(now));
+    args.push(Value::Text(start.to_string()));
+    args.push(Value::Text(end.to_string()));
     let sql = format!(
-        "SELECT name, category, COUNT(*), COALESCE(SUM(blocked), 0), MIN(ts), MAX(ts) \
-         FROM queries WHERE {clause} AND ts >= ? AND ts <= ? \
+        "SELECT name, category, SUM(total), COALESCE(SUM(blocked), 0), \
+                MIN(first_ts), MAX(last_ts) \
+         FROM device_domains WHERE {clause} AND day >= ? AND day <= ? \
          GROUP BY name, category"
     );
-    let mut statement = conn.prepare(&sql).map_err(super::super::map_err)?;
-    let mut rows = statement
-        .query_map(params_from_iter(args.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?.max(0) as u64,
-                row.get::<_, i64>(3)?.max(0) as u64,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-            ))
-        })
-        .map_err(super::super::map_err)?;
+    let mut statement = db(conn.prepare(&sql))?;
+    let rows = db(statement.query_map(params_from_iter(args.iter()), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, i64>(2)?.max(0) as u64,
+            row.get::<_, i64>(3)?.max(0) as u64,
+            row.get::<_, i64>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    }))?;
 
     let mut merged: BTreeMap<String, DomainAccum> = BTreeMap::new();
-    for row in rows.by_ref() {
-        let (name, category, queries, blocked, first_seen, last_seen) =
-            row.map_err(super::super::map_err)?;
+    for row in rows {
+        let (name, category, queries, blocked, first_seen, last_seen) = db(row)?;
+        let category = (!category.is_empty()).then_some(category);
         let entry = merged.entry(name).or_insert(DomainAccum {
             category: None,
             queries: 0,
@@ -216,83 +246,56 @@ fn merge_category(current: &mut Option<String>, incoming: Option<String>) {
     }
 }
 
-fn seen_before_on(conn: &Connection, clients: &[String], since: i64) -> Result<BTreeSet<String>> {
+fn seen_before_on(conn: &Connection, clients: &[String], start: &str) -> Result<BTreeSet<String>> {
     let (clause, mut args) = clients_clause(clients);
-    args.push(Value::Integer(since));
-    let sql = format!("SELECT DISTINCT name FROM queries WHERE {clause} AND ts < ?");
-    let mut statement = conn.prepare(&sql).map_err(super::super::map_err)?;
-    let rows = statement
-        .query_map(params_from_iter(args.iter()), |row| row.get::<_, String>(0))
-        .map_err(super::super::map_err)?;
-    rows.collect::<rusqlite::Result<BTreeSet<_>>>()
-        .map_err(super::super::map_err)
+    args.push(Value::Text(start.to_string()));
+    let sql = format!("SELECT DISTINCT name FROM device_domains WHERE {clause} AND day < ?");
+    let mut statement = db(conn.prepare(&sql))?;
+    let rows =
+        db(statement.query_map(params_from_iter(args.iter()), |row| row.get::<_, String>(0)))?;
+    db(rows.collect::<rusqlite::Result<BTreeSet<_>>>())
 }
 
 pub(super) fn recent_risky_on(
     conn: &Connection,
     clients: &[String],
+    categories: &[String],
     since: i64,
     now: i64,
 ) -> Result<Vec<RiskQueryRow>> {
-    let (clause, mut args) = clients_clause(clients);
-    args.push(Value::Integer(since));
-    args.push(Value::Integer(now));
-    push_non_risk(&mut args);
-    let sql = format!(
-        "SELECT ts, name, category, blocked, reason FROM queries \
-         WHERE {clause} AND ts >= ? AND ts <= ? AND {} \
-         ORDER BY ts DESC, id DESC LIMIT {RECENT_RISKY_LIMIT}",
-        non_risk_clause("category")
-    );
-    let mut statement = conn.prepare(&sql).map_err(super::super::map_err)?;
-    let rows = statement
-        .query_map(params_from_iter(args.iter()), |row| {
-            Ok(RiskQueryRow {
-                ts: row.get(0)?,
-                domain: row.get(1)?,
-                category: row.get(2)?,
-                blocked: row.get::<_, i64>(3)? != 0,
-                reason: row.get(4)?,
-            })
-        })
-        .map_err(super::super::map_err)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(super::super::map_err)
-}
-
-pub(super) fn daily_on(
-    conn: &Connection,
-    clients: &[String],
-    since: i64,
-    now: i64,
-) -> Result<Vec<RiskDayRow>> {
-    // SQL placeholders bind in textual order: the CASE in SELECT comes before
-    // the WHERE clause, so non-risk categories are pushed first.
-    let mut args = Vec::new();
-    push_non_risk(&mut args);
-    let (clause, client_args) = clients_clause(clients);
-    args.extend(client_args);
-    args.push(Value::Integer(since));
-    args.push(Value::Integer(now));
-    let sql = format!(
-        "SELECT date(ts, 'unixepoch', 'localtime') AS day, COUNT(*), \
-         COALESCE(SUM(blocked), 0), \
-         COALESCE(SUM(CASE WHEN {} THEN 1 ELSE 0 END), 0) \
-         FROM queries WHERE {clause} AND ts >= ? AND ts <= ? \
-         GROUP BY day ORDER BY day",
-        non_risk_clause("category")
-    );
-    let mut statement = conn.prepare(&sql).map_err(super::super::map_err)?;
-    let rows = statement
-        .query_map(params_from_iter(args.iter()), |row| {
-            Ok(RiskDayRow {
-                date: row.get(0)?,
-                total: row.get::<_, i64>(1)?.max(0) as u64,
-                blocked: row.get::<_, i64>(2)?.max(0) as u64,
-                risky: row.get::<_, i64>(3)?.max(0) as u64,
-            })
-        })
-        .map_err(super::super::map_err)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(super::super::map_err)
+    let mut combined: Vec<(i64, i64, RiskQueryRow)> = Vec::new();
+    for category in categories {
+        let (clause, mut args) = clients_clause(clients);
+        args.push(Value::Text(category.clone()));
+        args.push(Value::Integer(since));
+        args.push(Value::Integer(now));
+        let sql = format!(
+            "SELECT id, ts, name, category, blocked, reason FROM queries \
+             WHERE {clause} AND category = ? AND ts >= ? AND ts <= ? \
+             ORDER BY ts DESC, id DESC LIMIT {RECENT_RISKY_LIMIT}"
+        );
+        let mut statement = db(conn.prepare(&sql))?;
+        let rows = db(statement.query_map(params_from_iter(args.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(0)?,
+                RiskQueryRow {
+                    ts: row.get(1)?,
+                    domain: row.get(2)?,
+                    category: row.get(3)?,
+                    blocked: row.get::<_, i64>(4)? != 0,
+                    reason: row.get(5)?,
+                },
+            ))
+        }))?;
+        for row in rows {
+            combined.push(db(row)?);
+        }
+    }
+    combined.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    Ok(combined
+        .into_iter()
+        .take(RECENT_RISKY_LIMIT)
+        .map(|(_, _, row)| row)
+        .collect())
 }

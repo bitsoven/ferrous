@@ -118,7 +118,9 @@ truncation.
   for one device's current IP over 1–365 days: allowed/blocked risky-category
   counts, risky domains, newly seen domains, recent risky queries, daily
   activity and a spike detector (>=50 queries and >=2x the period average).
-  Any list category counts as risky except `ads`, `tracking`, `social` and
+  Reads per-device/day rollups maintained by the query-log writer; only the
+  recent risky rows come from the raw log via the client/category index. Any
+  list category counts as risky except `ads`, `tracking`, `social` and
   internal reason categories. The **Devices** tab opens it from **Risk**;
   it is unavailable (400) while client anonymization is enabled, and reports
   only the device's current IP (DHCP IP changes split history until a stable
