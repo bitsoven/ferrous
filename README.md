@@ -42,6 +42,9 @@ truncation.
   (default 10,000; `0` disables). Block decisions run before the cache.
 - SQLite query log with bounded retention (1–365 days, default 7), batched writes
   off the query path, drop-and-count under overload, graceful drain on shutdown.
+  All-time totals are maintained by the writer in shared counters and daily
+  stats rollups are updated in the same transaction, so dashboard/status
+  refresh does not rescan the query log.
 - DNS-over-TLS and DNS-over-HTTPS serving from one PEM certificate/key, with
   hickory setting ALPN (`dot` / `h2`) and matching the exact DoH path.
 - encrypted upstreams: an ordered list mixing plain UDP, DoT
@@ -86,7 +89,8 @@ truncation.
   log), **Manage** (Clients & devices, Filtering with Blocklists /
   Presets & rules / Blocked services, Network with DNS settings / Encryption /
   DHCP, Guardian, WireGuard), and **System** (Backup & restore). Dashboard shows
-  top queried/blocked domains and top clients; query log has search, quick
+  top queried/blocked domains and top clients and silently auto-refreshes every
+  15 seconds while visible; query log has search, quick
   Block/Allow rule actions, retention and client anonymization settings;
   Filtering has Parental control / Safe Browsing / Safe Search shortcuts;
   household and per-client pauses support quick or custom timers (15m–4h or
@@ -234,7 +238,8 @@ limit 20'`. Blocked queries are logged with `blocked = 1`. Retention defaults to
 run, then persists in the state database and can be changed live with
 `GET`/`PUT /api/querylog/settings` (`{ "retentionDays": 7,
 "anonymizeClients": false }`). Pruning runs hourly and whenever the retention
-setting changes; shortened retention removes older rows on the next write. With
+setting changes; shortened retention removes older rows on the next write.
+Daily stats rollups cover the last N local calendar days including today. With
 `anonymizeClients` on, query-log clients and stats top-client keys are masked on
 read (IPv4 last octet zeroed, e.g. `192.168.1.42` -> `192.168.1.0`; IPv6 keeps
 its /64, e.g. `2001:db8:1:2:3:4:5:6` -> `2001:db8:1:2::`; unparsable values

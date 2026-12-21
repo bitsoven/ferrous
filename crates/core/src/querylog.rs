@@ -77,10 +77,53 @@ pub struct Entry {
     pub reason: Option<String>,
 }
 
+/// All-time query counts maintained by the writer and shared with readers.
+#[derive(Debug, Default)]
+pub struct LogTotals {
+    queries: AtomicU64,
+    blocked: AtomicU64,
+}
+
+impl LogTotals {
+    fn new(queries: u64, blocked: u64) -> Arc<Self> {
+        Arc::new(Self {
+            queries: AtomicU64::new(queries),
+            blocked: AtomicU64::new(blocked),
+        })
+    }
+
+    /// `(queries, blocked)` snapshot.
+    pub fn get(&self) -> (u64, u64) {
+        (
+            self.queries.load(Ordering::Relaxed),
+            self.blocked.load(Ordering::Relaxed),
+        )
+    }
+
+    fn add(&self, queries: u64, blocked: u64) {
+        self.queries.fetch_add(queries, Ordering::Relaxed);
+        self.blocked.fetch_add(blocked, Ordering::Relaxed);
+    }
+
+    fn remove(&self, queries: u64, blocked: u64) {
+        let _ = self
+            .queries
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                Some(value.saturating_sub(queries))
+            });
+        let _ = self
+            .blocked
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                Some(value.saturating_sub(blocked))
+            });
+    }
+}
+
 #[derive(Debug)]
 pub struct QueryLog {
     tx: SyncSender<Entry>,
     dropped: Arc<AtomicU64>,
+    totals: Arc<LogTotals>,
     writer: JoinHandle<()>,
 }
 
@@ -113,18 +156,27 @@ impl QueryLog {
         conn.execute_batch(SCHEMA)?;
         migrate(&conn)?;
         prune(&conn, retention_days)?;
+        let (queries, blocked) = count_totals(&conn)?;
+        let totals = LogTotals::new(queries, blocked);
         crate::state::secure_sqlite_files(path)?;
 
         let (tx, rx) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let writer_totals = Arc::clone(&totals);
         let writer = thread::Builder::new()
             .name("query-log-writer".into())
-            .spawn(move || writer_loop(rx, conn, retention, retention_days))?;
+            .spawn(move || writer_loop(rx, conn, retention, retention_days, writer_totals))?;
 
         Ok(QueryLog {
             tx,
             dropped: Arc::new(AtomicU64::new(0)),
+            totals,
             writer,
         })
+    }
+
+    /// Shared all-time totals snapshot handle.
+    pub fn totals(&self) -> Arc<LogTotals> {
+        Arc::clone(&self.totals)
     }
 
     /// Non-blocking; drops the entry and increments `dropped()` if the queue is
@@ -169,12 +221,36 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-fn prune(conn: &Connection, retention_days: u32) -> rusqlite::Result<()> {
+fn count_totals(conn: &Connection) -> rusqlite::Result<(u64, u64)> {
+    conn.query_row(
+        "SELECT count(*), coalesce(sum(blocked), 0) FROM queries",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?.max(0) as u64,
+                row.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )
+}
+
+fn prune(conn: &Connection, retention_days: u32) -> rusqlite::Result<(u64, u64)> {
     let cutoff = now_unix() - i64::from(retention_days) * SECONDS_PER_DAY;
-    conn.execute("DELETE FROM queries WHERE ts < ?1", [cutoff])?;
+    let removed = conn.query_row(
+        "SELECT count(*), coalesce(sum(blocked), 0) FROM queries WHERE ts < ?1",
+        [cutoff],
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?.max(0) as u64,
+                row.get::<_, i64>(1)?.max(0) as u64,
+            ))
+        },
+    )?;
+    let deleted = conn.execute("DELETE FROM queries WHERE ts < ?1", [cutoff])? as u64;
+    rollups::prune(conn, cutoff)?;
     // Best effort; a missing/unsupported incremental vacuum must not fail logging.
     let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
-    Ok(())
+    Ok((deleted, removed.1))
 }
 
 fn borrow_text(value: &Option<String>) -> Option<&str> {
@@ -196,7 +272,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     }
     conn.execute_batch(USAGE_INDEX)?;
     conn.execute_batch(STATS_INDEX)?;
-    conn.execute_batch(DEVICE_RISK_INDEX)
+    conn.execute_batch(DEVICE_RISK_INDEX)?;
+    rollups::migrate(conn)
 }
 
 fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
@@ -220,6 +297,7 @@ fn insert_batch(conn: &Connection, batch: &[Entry]) -> rusqlite::Result<()> {
             ])?;
         }
     }
+    rollups::insert_batch(&db_tx, batch)?;
     db_tx.commit()
 }
 
@@ -228,6 +306,7 @@ fn writer_loop(
     conn: Connection,
     retention: Arc<AtomicU32>,
     initial_days: u32,
+    totals: Arc<LogTotals>,
 ) {
     let mut last_prune = Instant::now();
     let mut last_days = initial_days;
@@ -250,6 +329,9 @@ fn writer_loop(
                 }
                 if let Err(err) = insert_batch(&conn, &batch) {
                     eprintln!("query log: write failed: {err}");
+                } else {
+                    let blocked = batch.iter().filter(|entry| entry.blocked).count() as u64;
+                    totals.add(batch.len() as u64, blocked);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -260,14 +342,17 @@ fn writer_loop(
             .load(Ordering::Relaxed)
             .clamp(1, MAX_RETENTION_DAYS);
         if days != last_days || last_prune.elapsed() >= RETENTION_INTERVAL {
-            if let Err(err) = prune(&conn, days) {
-                eprintln!("query log: retention failed: {err}");
+            match prune(&conn, days) {
+                Ok((removed, blocked)) => totals.remove(removed, blocked),
+                Err(err) => eprintln!("query log: retention failed: {err}"),
             }
             last_prune = Instant::now();
             last_days = days;
         }
     }
 }
+
+mod rollups;
 
 #[cfg(test)]
 mod tests;

@@ -8,11 +8,12 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OpenFlags, params};
 
 use crate::error::{Error, Result};
+use crate::querylog::LogTotals;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRow {
@@ -83,6 +84,12 @@ impl Default for LogFilter {
     }
 }
 
+impl LogFilter {
+    fn has_filters(&self) -> bool {
+        self.blocked_only || self.client.is_some() || self.search.is_some()
+    }
+}
+
 /// Masks a client IP for display when anonymization is enabled: IPv4 keeps its
 /// /24 (`192.168.1.42` -> `192.168.1.0`), IPv6 keeps its /64
 /// (`2001:db8:1:2:3:4:5:6` -> `2001:db8:1:2::`). Unparsable values are replaced
@@ -108,6 +115,7 @@ pub fn mask_client(raw: &str) -> String {
 pub struct LogReader {
     path: PathBuf,
     connection: Mutex<Option<Connection>>,
+    totals: Option<Arc<LogTotals>>,
 }
 
 impl LogReader {
@@ -115,11 +123,26 @@ impl LogReader {
         Self {
             path: path.into(),
             connection: Mutex::new(None),
+            totals: None,
+        }
+    }
+
+    /// Reader sharing the writer's all-time totals for O(1) counts.
+    pub fn with_totals(path: impl Into<PathBuf>, totals: Arc<LogTotals>) -> Self {
+        Self {
+            path: path.into(),
+            connection: Mutex::new(None),
+            totals: Some(totals),
         }
     }
 
     pub fn page(&self, filter: &LogFilter) -> Result<(u64, Vec<LogRow>)> {
-        self.with_connection(|conn| page_on(conn, filter))
+        let known_total = self
+            .totals
+            .as_ref()
+            .filter(|_| !filter.has_filters())
+            .map(|totals| totals.get().0);
+        self.with_connection(|conn| page_on(conn, filter, known_total))
     }
 
     /// Timestamps of non-blocked queries for one client and list category since
@@ -147,8 +170,7 @@ impl LogReader {
 
     pub fn stats(&self, days: u32) -> Result<Stats> {
         let until = now();
-        let since = until - (i64::from(days) * 86_400);
-        self.with_connection(|conn| stats::stats_on(conn, since, until))
+        self.with_connection(|conn| stats::stats_on(conn, days, until))
     }
 
     /// Query counts and last query time per client IP since `since`.
@@ -174,8 +196,11 @@ impl LogReader {
         })
     }
 
-    /// All-time totals in one scan instead of two separate `count(*)` runs.
+    /// All-time totals, from shared writer counters when available.
     pub fn totals(&self) -> Result<(u64, u64)> {
+        if let Some(totals) = &self.totals {
+            return Ok(totals.get());
+        }
         self.with_connection(|conn| {
             conn.query_row(
                 "SELECT count(*), coalesce(sum(blocked), 0) FROM queries",
@@ -206,16 +231,23 @@ impl LogReader {
     }
 }
 
-fn page_on(conn: &Connection, filter: &LogFilter) -> Result<(u64, Vec<LogRow>)> {
+fn page_on(
+    conn: &Connection,
+    filter: &LogFilter,
+    known_total: Option<u64>,
+) -> Result<(u64, Vec<LogRow>)> {
     let (clause, args) = where_clause(filter);
-    let total: u64 = conn
-        .query_row(
-            &format!("SELECT count(*) FROM queries{clause}"),
-            rusqlite::params_from_iter(args.iter()),
-            |row| row.get::<_, i64>(0),
-        )
-        .map(|count| count as u64)
-        .map_err(map_err)?;
+    let total = match known_total {
+        Some(total) => total,
+        None => conn
+            .query_row(
+                &format!("SELECT count(*) FROM queries{clause}"),
+                rusqlite::params_from_iter(args.iter()),
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count as u64)
+            .map_err(map_err)?,
+    };
 
     let mut statement = conn
         .prepare(&format!(

@@ -102,6 +102,7 @@ where
             dhcp: Arc::clone(&dhcp),
             dns: shared_dns,
             querylog_retention,
+            log_totals: query_log.as_ref().map(|log| log.totals()),
             encryption: Arc::clone(&encryption),
             hostname_resolver: forwarder.clone(),
         },

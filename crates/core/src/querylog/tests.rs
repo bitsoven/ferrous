@@ -294,3 +294,57 @@ fn rejects_out_of_range_retention() {
         clean(&path);
     }
 }
+
+#[test]
+fn shared_totals_track_inserted_entries_after_drain() {
+    let path = temp_db("totals");
+    let log = QueryLog::start(&path, 7).unwrap();
+    let totals = log.totals();
+    let mut blocked = sample("blocked.example");
+    blocked.blocked = true;
+    log.log(sample("a.example"));
+    log.log(sample("b.example"));
+    log.log(blocked);
+    log.shutdown();
+    assert_eq!(totals.get(), (3, 1));
+    clean(&path);
+}
+
+#[test]
+fn rollup_migration_backfills_existing_raw_rows_once() {
+    let path = temp_db("rollup-backfill");
+    let now = now_unix();
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        for (name, blocked) in [
+            ("existing.example", 0),
+            ("existing.example", 1),
+            ("blocked.example", 1),
+        ] {
+            conn.execute(
+                "INSERT INTO queries(ts, client, name, qtype, rcode, blocked, latency_us)
+                 VALUES (?1, '192.0.2.9', ?2, 1, 0, ?3, 10)",
+                params![now - 30, name, blocked],
+            )
+            .unwrap();
+        }
+    }
+
+    let log = QueryLog::start(&path, 7).unwrap();
+    log.shutdown();
+    // Starting again must not double-count the backfilled rollups.
+    let log = QueryLog::start(&path, 7).unwrap();
+    log.shutdown();
+
+    let stats = crate::logquery::LogReader::new(&path)
+        .stats(7)
+        .expect("stats");
+    assert_eq!(stats.days.iter().map(|day| day.total).sum::<u64>(), 3);
+    assert_eq!(stats.days.iter().map(|day| day.blocked).sum::<u64>(), 2);
+    assert_eq!(stats.top_queried[0].key, "existing.example");
+    assert_eq!(stats.top_queried[0].count, 2);
+    assert_eq!(stats.top_blocked[0].key, "blocked.example");
+    assert_eq!(stats.top_clients[0].count, 3);
+    clean(&path);
+}

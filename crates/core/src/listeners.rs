@@ -161,6 +161,7 @@ pub(crate) struct ApiDeps {
     pub dhcp: Arc<DhcpManager>,
     pub dns: SharedDns,
     pub querylog_retention: Arc<AtomicU32>,
+    pub log_totals: Option<Arc<crate::querylog::LogTotals>>,
     pub encryption: Arc<crate::encryption::EncryptionManager>,
     pub hostname_resolver: Arc<dyn crate::devices::HostnameResolver>,
 }
@@ -176,6 +177,7 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
         dhcp,
         dns,
         querylog_retention,
+        log_totals,
         encryption,
         hostname_resolver,
     } = deps;
@@ -216,6 +218,7 @@ pub(crate) fn start_api(config: &Config, deps: ApiDeps) -> Result<Option<AdminAp
             filter,
             cache,
             log_path: config.query_log.clone(),
+            log_totals,
             guardian,
             alert_categories: config.alert_categories.clone(),
             alert_webhook_configured: config.alert_webhook.is_some(),

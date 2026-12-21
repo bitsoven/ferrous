@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '../lib/api.js';
   import {
     fmtInt,
@@ -26,19 +26,31 @@
   let loading = $state(true);
   let error = $state('');
   let seq = 0;
+  let autoTimer = null;
+  let autoBusy = false;
+  const AUTO_REFRESH_MS = 15_000;
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'visible') load({ silent: true });
+  }
 
   // Each section renders as soon as its request settles; the 7-day stats
-  // aggregation is the slowest on a Pi, so it must not hold up the cards.
-  async function load() {
+  // aggregation reads the compact rollup tables, so silent auto-refresh is cheap.
+  async function load({ silent = false } = {}) {
+    if (silent) {
+      if (loading || autoBusy || document.visibilityState === 'hidden') return;
+      autoBusy = true;
+    } else {
+      loading = true;
+      error = '';
+    }
     const mine = ++seq;
-    loading = true;
-    error = '';
     async function apply(request, onOk, onDone) {
       try {
         const value = await request;
         if (mine === seq) onOk(value);
       } catch (e) {
-        if (mine === seq && !error) error = e.message;
+        if (mine === seq && !silent && !error) error = e.message;
       } finally {
         if (mine === seq && onDone) onDone();
       }
@@ -56,11 +68,22 @@
         () => (statsLoaded = true),
       ),
     ]);
-    if (mine === seq) loading = false;
+    if (silent) {
+      autoBusy = false;
+    } else if (mine === seq) {
+      loading = false;
+    }
   }
 
   onMount(() => {
     load();
+    autoTimer = setInterval(() => load({ silent: true }), AUTO_REFRESH_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  });
+
+  onDestroy(() => {
+    if (autoTimer) clearInterval(autoTimer);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
   });
 
   let lookups = $derived((status?.cacheHits ?? 0) + (status?.cacheMisses ?? 0));
@@ -70,7 +93,7 @@
 <div class="stack">
   <PageHeader title={meta.title} subtitle={meta.subtitle}>
     {#snippet actions()}
-      <button class="btn" onclick={load} disabled={loading}>
+      <button class="btn" onclick={() => load()} disabled={loading} title="Auto-refreshes every 15 seconds">
         <Icon name="refresh" size={15} class={loading ? 'spin' : ''} />
         {loading ? 'Refreshing…' : 'Refresh'}
       </button>

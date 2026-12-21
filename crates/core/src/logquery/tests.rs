@@ -299,6 +299,41 @@ fn missing_database_is_not_found() {
 }
 
 #[tokio::test]
+async fn shared_totals_answer_totals_and_unfiltered_page_without_rescan() {
+    let path = temp_db("shared-totals");
+    let log = QueryLog::start(&path, 7).expect("start");
+    let totals = log.totals();
+    let mut blocked = entry(now() - 2, "blocked.example", true, "192.0.2.1");
+    blocked.category = Some("adult".into());
+    log.log(blocked);
+    log.log(entry(now() - 1, "allowed.example", false, "192.0.2.1"));
+    log.shutdown();
+
+    let reader = LogReader::with_totals(&path, totals);
+    assert_eq!(reader.totals().expect("totals"), (2, 1));
+    let (total, rows) = reader
+        .page(&LogFilter {
+            limit: 1,
+            ..LogFilter::default()
+        })
+        .expect("page");
+    assert_eq!(total, 2);
+    assert_eq!(rows.len(), 1);
+
+    // Filtered counts still come from SQL and must not reuse the unfiltered total.
+    let (blocked_total, blocked_rows) = reader
+        .page(&LogFilter {
+            limit: 10,
+            blocked_only: true,
+            ..LogFilter::default()
+        })
+        .expect("filtered page");
+    assert_eq!(blocked_total, 1);
+    assert!(blocked_rows[0].blocked);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
 async fn totals_scan_counts_blocked_once() {
     let path = temp_db("totals");
     let log = QueryLog::start(&path, 7).expect("start");

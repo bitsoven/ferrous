@@ -1,80 +1,44 @@
-//! Single-pass aggregation for the dashboard stats endpoint.
+//! Stats aggregation over the incremental per-day rollup tables.
 //!
-//! All four stats (daily totals, top blocked, top queried, top clients) come
-//! from one sequential scan of the covering index over the requested window,
-//! instead of four SQL scans with temporary GROUP BY B-trees. Local-day
-//! boundaries are resolved once per request so `date(..., 'localtime')` is not
-//! evaluated per row (it dominated the scan on slow single-core hosts).
+//! The query-log writer maintains `stats_daily`, `stats_domains` and
+//! `stats_clients` per local day, so dashboard/statistics requests read a
+//! compact aggregate instead of scanning the full retained query log.
 
 use std::collections::HashMap;
 
-use rusqlite::types::{Type, ValueRef};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, params};
 
 use super::{CountStat, DayStat, Stats};
 use crate::Result;
 
 const TOP_LIMIT: usize = 10;
 
-pub(super) fn stats_on(conn: &Connection, since: i64, until: i64) -> Result<Stats> {
-    scan(conn, since, until).map_err(super::map_err)
+/// Last `days` local calendar days ending on `until`'s local date (inclusive).
+pub(super) fn stats_on(conn: &Connection, days: u32, until: i64) -> Result<Stats> {
+    scan(conn, days.max(1), until).map_err(super::map_err)
 }
 
-fn scan(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Stats> {
-    // Ordered (local date, epoch of local midnight) for every date in range.
-    let bounds = day_bounds(conn, since, until)?;
-    let mut daily = vec![(0u64, 0u64); bounds.len()];
-    let mut domains: HashMap<String, (u64, u64)> = HashMap::new();
-    let mut clients: HashMap<String, u64> = HashMap::new();
+fn scan(conn: &Connection, days: u32, until: i64) -> rusqlite::Result<Stats> {
+    let end_date: String = conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime')",
+        [until],
+        |row| row.get(0),
+    )?;
+    let start_date: String = conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime', ?2)",
+        params![until, format!("-{} days", days.saturating_sub(1))],
+        |row| row.get(0),
+    )?;
 
-    let mut statement =
-        conn.prepare("SELECT ts, blocked, name, client FROM queries WHERE ts >= ?1")?;
-    let mut rows = statement.query(params![since])?;
-    while let Some(row) = rows.next()? {
-        let ts = row.get_ref(0)?.as_i64()?;
-        let blocked = row.get_ref(1)?.as_i64()? != 0;
-        let name = text(row, 2)?;
-        let client = text(row, 3)?;
+    let days = daily_on(conn, &start_date, &end_date)?;
+    let domains = domains_on(conn, &start_date, &end_date)?;
+    let clients = clients_on(conn, &start_date, &end_date)?;
 
-        let bucket = bucket_of(&bounds, ts);
-        let day = &mut daily[bucket];
-        day.0 += 1;
-        day.1 += u64::from(blocked);
-        match domains.get_mut(name) {
-            Some((total, blocked_count)) => {
-                *total += 1;
-                *blocked_count += u64::from(blocked);
-            }
-            None => {
-                domains.insert(name.to_owned(), (1, u64::from(blocked)));
-            }
-        }
-        match clients.get_mut(client) {
-            Some(count) => *count += 1,
-            None => {
-                clients.insert(client.to_owned(), 1);
-            }
-        }
-    }
-
-    let days = bounds
-        .into_iter()
-        .zip(daily)
-        .filter(|(_, (total, _))| *total > 0)
-        .map(|((date, _), (total, blocked))| DayStat {
-            date,
-            total,
-            blocked,
-        })
-        .collect();
     let top_blocked = top(domains
         .iter()
-        .filter_map(|(key, (_, blocked))| (*blocked > 0).then_some((key.as_str(), *blocked))));
-    let top_queried = top(domains
-        .iter()
-        .map(|(key, (total, _))| (key.as_str(), *total)));
+        .filter_map(|(key, _, blocked)| (*blocked > 0).then_some((key.as_str(), *blocked))));
+    let top_queried = top(domains.iter().map(|(key, total, _)| (key.as_str(), *total)));
     let top_clients = top(clients.iter().map(|(key, count)| (key.as_str(), *count)));
-
     Ok(Stats {
         days,
         top_blocked,
@@ -83,30 +47,55 @@ fn scan(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Stats> {
     })
 }
 
-fn day_bounds(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Vec<(String, i64)>> {
+fn daily_on(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<Vec<DayStat>> {
     let mut statement = conn.prepare(
-        "WITH RECURSIVE days(day) AS ( \
-             SELECT date(?1, 'unixepoch', 'localtime') \
-             UNION ALL \
-             SELECT date(day, '+1 day') FROM days \
-             WHERE day < date(?2, 'unixepoch', 'localtime') \
-         ) \
-         SELECT day, CAST(strftime('%s', day || ' 00:00:00', 'utc') AS INTEGER) \
-         FROM days ORDER BY day",
+        "SELECT day, total, blocked FROM stats_daily
+         WHERE day >= ?1 AND day <= ?2 ORDER BY day",
     )?;
-    let rows = statement.query_map(params![since, until], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    let rows = statement.query_map(params![start, end], |row| {
+        Ok(DayStat {
+            date: row.get(0)?,
+            total: row.get::<_, i64>(1)?.max(0) as u64,
+            blocked: row.get::<_, i64>(2)?.max(0) as u64,
+        })
     })?;
     rows.collect()
 }
 
-/// Index of the local day containing `ts`; rows are in range `since..=until`,
-/// and `partition_point` keeps this correct even if rows arrive out of order.
-fn bucket_of(bounds: &[(String, i64)], ts: i64) -> usize {
-    bounds
-        .partition_point(|(_, start)| *start <= ts)
-        .saturating_sub(1)
-        .min(bounds.len().saturating_sub(1))
+type DomainRow = (String, u64, u64);
+
+fn domains_on(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<Vec<DomainRow>> {
+    let mut statement = conn.prepare(
+        "SELECT name, SUM(total), COALESCE(SUM(blocked), 0)
+         FROM stats_domains WHERE day >= ?1 AND day <= ?2 GROUP BY name",
+    )?;
+    let rows = statement.query_map(params![start, end], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?.max(0) as u64,
+            row.get::<_, i64>(2)?.max(0) as u64,
+        ))
+    })?;
+    rows.collect()
+}
+
+fn clients_on(conn: &Connection, start: &str, end: &str) -> rusqlite::Result<Vec<(String, u64)>> {
+    let mut statement = conn.prepare(
+        "SELECT client, SUM(total) FROM stats_clients
+         WHERE day >= ?1 AND day <= ?2 GROUP BY client",
+    )?;
+    let rows = statement.query_map(params![start, end], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?.max(0) as u64,
+        ))
+    })?;
+    let mut merged: HashMap<String, u64> = HashMap::new();
+    for row in rows {
+        let (client, count) = row?;
+        *merged.entry(client).or_default() += count;
+    }
+    Ok(merged.into_iter().collect())
 }
 
 fn top<'a>(items: impl Iterator<Item = (&'a str, u64)>) -> Vec<CountStat> {
@@ -120,17 +109,4 @@ fn top<'a>(items: impl Iterator<Item = (&'a str, u64)>) -> Vec<CountStat> {
             count,
         })
         .collect()
-}
-
-fn text<'a>(row: &'a Row<'_>, index: usize) -> rusqlite::Result<&'a str> {
-    match row.get_ref(index)? {
-        ValueRef::Text(bytes) => std::str::from_utf8(bytes).map_err(|err| {
-            rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(err))
-        }),
-        other => Err(rusqlite::Error::InvalidColumnType(
-            index,
-            format!("expected TEXT, got {:?}", other.data_type()),
-            other.data_type(),
-        )),
-    }
 }
